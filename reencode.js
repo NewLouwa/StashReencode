@@ -32,7 +32,7 @@ function estimate(scenes) {
 
 if (typeof window==='undefined') module.exports=estimate;
 else (() => {
-  const api=window.PluginApi, {React:R,Bootstrap,ReactRouterDOM}=api.libraries;
+  const api=window.PluginApi, R=api.React, {Bootstrap,ReactRouterDOM}=api.libraries;
   const h=R.createElement, state=R.useState, route='/reencode';
   async function query(query,variables={}) {
     const res=await fetch('/graphql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,variables})});
@@ -64,16 +64,27 @@ else (() => {
         A(estimate(all));
       } catch(e){E(e.message)} finally{B(false)}
     }
+    function difference(delta){
+      if(delta===0)return t(' · Same size',' · Taille identique');
+      return (delta>0?t(' · Smaller by ',' · Gain de '):t(' · Larger by ',' · Surcoût de '))+bytes(Math.abs(delta));
+    }
     R.useEffect(()=>{
       if(!job)return;
-      let stopped=false, timer;
+      let stopped=false, timer, inactive=0;
       async function poll(){
         try{
           const data=await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',{a:{action:'status',token:job.token}});
           const x=data.runPluginOperation;
           if(stopped)return;
+          if(x.state!=='done'){
+            const {findJob:j}=await query('query($id:ID!){findJob(input:{id:$id}){status}}',{id:String(job.id)});
+            if(stopped)return;
+            inactive=!j||['FINISHED','CANCELLED','FAILED'].includes(j.status)?inactive+1:0;
+            // Re-read the report once in case it was finalized between requests.
+            if(inactive>=2)x.state='interrupted';
+            else timer=setTimeout(poll,5000);
+          }
           T(x);
-          if(x.state!=='done')timer=setTimeout(poll,5000);
         }catch(e){if(!stopped)E(e.message)}
       }
       poll();
@@ -92,12 +103,12 @@ else (() => {
         localStorage.reJob=JSON.stringify(next); T(null); J(next);
       }catch(e){E(e.message)}finally{B(false)}
     }
-    const locked=busy||!ids.length||!!(job&&report?.state!=='done');
+    const locked=busy||!ids.length||!!(job&&!['done','interrupted'].includes(report?.state));
     return h('main',{className:'container py-4'},
       h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
       h('h2',null,'Reencode'),
       h('p',null,t('First file per scene · Insights estimates · * half the median rate (fewer than five HEVC/AV1 references).','Premier fichier par scène · Estimations Insights · * moitié du débit médian (moins de cinq références HEVC/AV1).')),
-      button(t('Analyze library','Analyser la bibliothèque'),scan,busy,'primary'),progress,
+      button(t('Analyze library','Analyser la bibliothèque'),scan,busy,'primary'),' ',progress,
       err&&h('p',{role:'alert'},err),
       h('div',{className:'card p-3 my-3'},
         h('h5',null,ids.length+'/20 · '+bytes(sum('size'))+t(' → estimated ',' → estimation ')+bytes(sum('size')-sum('gain'))+t(' · potential savings ',' · gain potentiel ')+bytes(sum('gain'))),
@@ -106,11 +117,11 @@ else (() => {
           button(t('Compare 10 s','Comparer 10 s'),()=>submit('sample'),locked,'primary'),
           button(t('Create MKV copies','Créer les copies MKV'),()=>submit('full'),locked))),
       job&&h('section',{className:'card p-3 mb-3'},
-        h('strong',null,'#'+job.id+' · /reencode-output/'+job.token+' · '+(report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
+        h('strong',null,'#'+job.id+' · /reencode-output/'+job.token+' · '+(report?.state==='interrupted'?t('Incomplete report · check queue','Rapport incomplet · vérifier la file'):report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
         h('div',null,button(t('Dismiss report (does not cancel)','Masquer le rapport (sans annuler)'),()=>{delete localStorage.reJob;J(null);T(null)})),
         report?.results?.map((x,i)=>h('details',{key:i},
-          h('summary',null,x.error?'#'+x.scene+' · '+t('Failed','Échec')+' '+x.error:
-            x.file+' · '+bytes(x.size)+' · SSIM '+x.ssim+(report.mode==='full'?t(' · difference ',' · différence ')+bytes(job.selection[i][2]-x.size):'')),
+          h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
+            x.file+' · '+bytes(x.size)+' · SSIM '+x.ssim+(report.mode==='full'?difference(job.selection[i][2]-x.size):'')),
           !x.error&&h('div',{className:'d-flex'},['before','after'].map((k,j)=>h('figure',{key:k,style:{width:'50%'}},
             h('figcaption',null,j?'HEVC':'Original'),h('img',{width:'100%',alt:k,src:'data:image/jpeg;base64,'+x[k]}))))))),
       h('select',{value:filter,onChange:e=>{F(e.target.value);S([]);N(50)}},

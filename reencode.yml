@@ -1,6 +1,6 @@
 name: Reencode
 description: Insights savings and HEVC comparisons / Gains Insights et comparaisons HEVC
-version: 0.1.0
+version: 0.1.1
 url: /reencode
 ui:
   javascript:

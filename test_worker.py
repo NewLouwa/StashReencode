@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         args = dict(action="encode",mode=mode,selection=w.json.dumps([["2","1",n],["3","9",n]]),crf=23,token=token)
         assert w.run(args,{})["failed"] == 1
         a,b = w.run(dict(action="status",token=token),{})["results"]
-        assert b.get("error") and 0 < a["ssim"] <= 1 and a["before"] != a["after"]
+        assert b.get("error") == "source" and 0 < a["ssim"] <= 1 and a["before"] != a["after"]
         log = w.ff("-i",w.ROOT/token/a["file"],"-map","0","-f","null","-").stderr.split(b"Stream mapping")[0]
         assert b"Video: hevc" in log and log.count(b"Audio:")== (0 if not i else 2)
         print(mode,n,a["size"],a["ssim"])
@@ -32,4 +32,3 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         except FileExistsError:
             pass
         assert original == digest()
-

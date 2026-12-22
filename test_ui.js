@@ -1,6 +1,6 @@
 const React=require('react'), {create,act}=require('react-test-renderer'), assert=require('node:assert/strict');
 let Page,task;
-global.window={PluginApi:{libraries:{React},register:{route:(p,c)=>Page=c},patch:{before(){}}}};
+global.window={PluginApi:{React,libraries:{},register:{route:(p,c)=>Page=c},patch:{before(){}}}};
 Object.defineProperty(global,'localStorage',{value:{}});
 global.fetch=async (_,req)=>{
   const {query,variables}=JSON.parse(req.body);

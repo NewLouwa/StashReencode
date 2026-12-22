@@ -55,7 +55,7 @@ def encode(folder, item, sample, crf, sc):
     mapping = ["-map", "0:v:0"] if sample else ["-map", "0", "-map_metadata", "0", "-map_chapters", "0"]
     ff(*seek, "-i", src, *(["-t", 10] if sample else []), *mapping,
        "-c", "copy", "-c:v:0", "libx265", "-preset", "medium", "-crf:v:0", crf,
-       "-x265-params", "pools=2", "-fps_mode:v:0", "passthrough", tmp)
+       "-x265-params", "pools=2", "-fps_mode:v:0", "passthrough", "-enc_time_base:v:0", "demux", tmp)
     log = ff(*seek, "-i", src, "-i", tmp, "-filter_complex",
              "[0:v:0]setpts=PTS-STARTPTS[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1",
              "-an", "-sn", "-f", "null", "-").stderr
@@ -95,7 +95,7 @@ def run(args, sc):
         try:
             results.append(encode(folder, item, mode == "sample", crf, sc))
         except Exception as exc:
-            results.append(dict(scene=item[0], error=type(exc).__name__))
+            results.append(dict(scene=item[0], error="source" if str(exc) in ("source", "changed") else type(exc).__name__))
     return {"failed": sum("error" in x for x in results)}
 
 
