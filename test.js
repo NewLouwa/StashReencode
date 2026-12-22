@@ -1,0 +1,10 @@
+const estimate=require('./reencode'), assert=require('node:assert/strict');
+const scene=(v,b,w=1920,h=800)=>({files:[{video_codec:v,width:w,height:h,size:2e9,duration:1000,bit_rate:b*1e6}]});
+const refs=[1,2,4,6,7].map(x=>scene('av1',x,1080,1920));
+const a=scene('h264',16);
+assert.equal(estimate([...refs,a])[0].gain,1.5e9);
+assert.equal(estimate([a])[0].gain,1e9);
+assert.equal(estimate([...refs,...refs,scene('hevc',16)])[0].hog,true);
+assert.equal(estimate([...refs,scene('hevc',16)]).length,0);
+assert.equal(estimate([{files:[]}]).length,0);
+console.log('OK');

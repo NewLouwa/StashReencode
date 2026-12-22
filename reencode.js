@@ -1,0 +1,143 @@
+(() => {
+function estimate(scenes) {
+  const groups = new Map(), rows = [];
+  for (const scene of scenes) {
+    const f = scene.files[0];
+    if (!f) continue;
+    const {width:w,height:h,duration:d,video_codec:codec} = f;
+    const size = Number(f.size), br = Number(f.bit_rate) || (d ? size*8/d : 0);
+    const lines = w && h ? Math.max(Math.min(w,h),Math.round(Math.max(w,h)*9/16)) : w||h||0;
+    const bucket = [4000,2600,2000,1300,1000,700,460,0].find(x=>lines>=x);
+    const efficient = /^(hevc|h265|av1)$/i.test((codec||'').trim());
+    if (!groups.has(bucket)) groups.set(bucket,{all:[],fast:[]});
+    const group = groups.get(bucket);
+    if (br && lines) {
+      group.all.push(br);
+      if (efficient) group.fast.push(br);
+    }
+    if (d && size) rows.push({scene,f,size,br,group,efficient,lines});
+  }
+  const median = a => a.sort((x,y)=>x-y)[Math.floor(a.length/2)] || 0;
+  for (const g of groups.values()) {
+    g.mid = median(g.all);
+    g.target = g.fast.length>=5 ? median(g.fast) : g.mid/2;
+  }
+  for (const r of rows) {
+    const g = r.group;
+    r.gain = r.lines ? Math.max(0,r.size-r.f.duration*g.target/8) : 0;
+    r.hog = r.size>=1e9 && g.all.length>=10 && r.br>2.5*g.mid && r.gain>0;
+  }
+  return rows.filter(r=>!r.efficient || r.hog).sort((x,y)=>y.gain-x.gain);
+}
+
+if (typeof window==='undefined') module.exports=estimate;
+else (() => {
+  const api=window.PluginApi, {React:R,Bootstrap,ReactRouterDOM}=api.libraries;
+  const h=R.createElement, state=R.useState, route='/reencode';
+  async function query(query,variables={}) {
+    const res=await fetch('/graphql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,variables})});
+    const data=await res.json();
+    if(data.errors || !data.data) throw Error(data.errors?.[0]?.message || res.status);
+    return data.data;
+  }
+  function Page() {
+    const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),
+      [filter,F]=state('main'), [search,Q]=state(''), [busy,B]=state(false), [progress,P]=state(''),
+      [crf,C]=state(23), [limit,N]=state(50), [job,J]=state(JSON.parse(localStorage.reJob||'null')),
+      [report,T]=state(null), [err,E]=state('');
+    const t=(en,fr)=>lang==='fr'?fr:en;
+    const bytes=n=> (n/1e6).toLocaleString(lang,{maximumFractionDigits:2})+t(' MB',' Mo');
+    const button=(label,fn,disabled=false,style='secondary')=>h('button',{className:'btn btn-'+style+' m-1',disabled,onClick:fn},label);
+    const visible=rows.filter(r=>(filter==='hog'?r.hog:filter==='tag'?r.scene.tags.some(x=>x.name==='Re-encode'):!r.efficient)
+      && (r.scene.id+' '+r.scene.title+' '+r.f.basename).toLowerCase().includes(search.toLowerCase()));
+    const selected=rows.filter(r=>ids.includes(r.scene.id));
+    const sum=k=>selected.reduce((n,r)=>n+r[k],0);
+    async function scan(){
+      B(true); E(''); S([]); A([]);
+      try {
+        const all=[];
+        for(let page=1;;page++){
+          const {findScenes:x}=await query('query($page:Int!){findScenes(filter:{page:$page,per_page:500,sort:"id",direction:ASC}){count scenes{id title tags{name} files{id basename size duration width height video_codec bit_rate}}}}',{page});
+          all.push(...x.scenes); P(all.length+' / '+x.count);
+          if(all.length>=x.count || !x.scenes.length)break;
+        }
+        A(estimate(all));
+      } catch(e){E(e.message)} finally{B(false)}
+    }
+    R.useEffect(()=>{
+      if(!job)return;
+      let stopped=false, timer;
+      async function poll(){
+        try{
+          const data=await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',{a:{action:'status',token:job.token}});
+          const x=data.runPluginOperation;
+          if(stopped)return;
+          T(x);
+          if(x.state!=='done')timer=setTimeout(poll,5000);
+        }catch(e){if(!stopped)E(e.message)}
+      }
+      poll();
+      return ()=>{stopped=true;clearTimeout(timer)};
+    },[job]);
+    async function submit(mode){
+      const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+      const selection=selected.map(r=>[r.scene.id,r.f.id,r.size]);
+      if(mode==='full'&&!confirm(t('Create full copies? ','Créer les copies intégrales ? ')+selection.length+' × HEVC CRF '+crf))return;
+      B(true); E('');
+      try{
+        await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',{a:{action:'status',token}});
+        const data=await query('mutation($a:Map!){runPluginTask(plugin_id:"reencode",task_name:"Encode selection",args_map:$a)}',
+          {a:{action:'encode',mode,token,crf,selection:JSON.stringify(selection)}});
+        const next={token,selection,id:data.runPluginTask};
+        localStorage.reJob=JSON.stringify(next); T(null); J(next);
+      }catch(e){E(e.message)}finally{B(false)}
+    }
+    const locked=busy||!ids.length||!!(job&&report?.state!=='done');
+    return h('main',{className:'container py-4'},
+      h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
+      h('h2',null,'Reencode'),
+      h('p',null,t('First file per scene · Insights estimates · * half the median rate (fewer than five HEVC/AV1 references).','Premier fichier par scène · Estimations Insights · * moitié du débit médian (moins de cinq références HEVC/AV1).')),
+      button(t('Analyze library','Analyser la bibliothèque'),scan,busy,'primary'),progress,
+      err&&h('p',{role:'alert'},err),
+      h('div',{className:'card p-3 my-3'},
+        h('h5',null,ids.length+'/20 · '+bytes(sum('size'))+t(' → estimated ',' → estimation ')+bytes(sum('size')-sum('gain'))+t(' · potential savings ',' · gain potentiel ')+bytes(sum('gain'))),
+        h('p',null,t('Originals stay in place. Copies use extra space. Samples contain video only.','Les originaux restent en place. Les copies occupent de l’espace supplémentaire. Extraits sans audio.')),
+        h('div',null,'HEVC · CRF '+crf+' ',h('input',{type:'range',min:18,max:30,value:crf,onChange:e=>C(+e.target.value)}),
+          button(t('Compare 10 s','Comparer 10 s'),()=>submit('sample'),locked,'primary'),
+          button(t('Create MKV copies','Créer les copies MKV'),()=>submit('full'),locked))),
+      job&&h('section',{className:'card p-3 mb-3'},
+        h('strong',null,'#'+job.id+' · /reencode-output/'+job.token+' · '+(report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
+        h('div',null,button(t('Dismiss report (does not cancel)','Masquer le rapport (sans annuler)'),()=>{delete localStorage.reJob;J(null);T(null)})),
+        report?.results?.map((x,i)=>h('details',{key:i},
+          h('summary',null,x.error?'#'+x.scene+' · '+t('Failed','Échec')+' '+x.error:
+            x.file+' · '+bytes(x.size)+' · SSIM '+x.ssim+(report.mode==='full'?t(' · difference ',' · différence ')+bytes(job.selection[i][2]-x.size):'')),
+          !x.error&&h('div',{className:'d-flex'},['before','after'].map((k,j)=>h('figure',{key:k,style:{width:'50%'}},
+            h('figcaption',null,j?'HEVC':'Original'),h('img',{width:'100%',alt:k,src:'data:image/jpeg;base64,'+x[k]}))))))),
+      h('select',{value:filter,onChange:e=>{F(e.target.value);S([]);N(50)}},
+        h('option',{value:'main'},t('Outside HEVC / AV1','Hors HEVC / AV1')),
+        h('option',{value:'hog'},t('Space hogs · all codecs','Gros consommateurs · tous codecs')),
+        h('option',{value:'tag'},'Tag · Re-encode')),
+      h('input',{className:'m-2',placeholder:t('Title, file or ID','Titre, fichier ou ID'),value:search,onChange:e=>{Q(e.target.value);S([]);N(50)}}),
+      visible.length,button(t('Top 20','Les 20 premiers'),()=>S(visible.slice(0,20).map(r=>r.scene.id))),button(t('Clear','Désélectionner'),()=>S([])),
+      h('div',{className:'table-responsive'},h('table',{className:'table table-hover'},
+        h('thead',null,h('tr',null,['',t('Scene','Scène'),t('Video','Vidéo'),t('Size','Taille'),t('Potential savings','Gain potentiel')].map(k=>h('th',{key:k},k)))),
+        h('tbody',null,visible.slice(0,limit).map(({scene:s,f,size,gain,group})=>{
+          const checked=ids.includes(s.id);
+          return h('tr',{key:s.id},
+            h('td',null,h('input',{type:'checkbox','aria-label':'#'+s.id,checked,disabled:!checked&&ids.length>=20,onChange:()=>S(checked?ids.filter(x=>x!==s.id):ids.concat(s.id))})),
+            h('td',null,h('a',{href:'/scenes/'+s.id,target:'_blank',rel:'noopener'},s.title||f.basename),h('small',{className:'d-block'},'#'+s.id+' · '+f.basename)),
+            h('td',null,f.video_codec+' '+f.width+'×'+f.height),h('td',null,bytes(size)),h('td',null,bytes(gain)+(group.fast.length<5?' *':'')));
+        })))),
+      visible.length>limit&&button(t('More','Suite'),()=>N(limit+50)));
+  }
+  api.register.route(route,Page);
+  api.patch.before('MainNavBar.MenuItems',props=>{
+    const icon=h('svg',{className:'svg-inline--fa nav-menu-icon d-block d-xl-inline mb-2 mb-xl-0',width:'1em',height:'1em',viewBox:'0 0 24 24',stroke:'currentColor',fill:'none',strokeWidth:2},
+      h('path',{d:'M3 9a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 15a9 9 0 0 1-16 3l-2-3m0 6v-6h6M10 9l5 3-5 3Z'}));
+    const tile=h(Bootstrap.Nav.Link,{key:route,as:'div',eventKey:route,className:'col-4 col-sm-3 col-md-2 col-lg-auto'},
+      h(ReactRouterDOM.NavLink,{to:route,exact:true,activeClassName:'active',className:'btn minimal p-4 p-xl-2 d-flex d-xl-inline-block flex-column justify-content-between align-items-center'},icon,h('span',null,'Reencode')));
+    return [{...props,children:h(R.Fragment,null,props.children,tile)}];
+  });
+})();
+
+})();

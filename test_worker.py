@@ -1,0 +1,35 @@
+import hashlib
+import tempfile
+from pathlib import Path
+import imageio_ffmpeg
+import yaml
+import worker as w
+
+assert yaml.safe_load(Path("reencode.yml").read_text(encoding="utf8"))["interface"] == "raw"
+w.FF = imageio_ffmpeg.get_ffmpeg_exe()
+with tempfile.TemporaryDirectory(dir=".") as d:
+    src = Path(d).resolve() / "orig é.mkv"
+    w.ROOT = src.parent / "out"
+    w.ROOT.mkdir()
+    w.ff("-f","lavfi","-i","testsrc2=size=320x180:rate=24","-f","lavfi","-i","sine=frequency=400",
+         "-t",12,"-map","0:v","-map","1:a","-map","1:a","-c:v","libx264","-crf",14,"-c:a","aac",src)
+    digest = lambda: hashlib.sha256(src.read_bytes()).digest()
+    original = digest()
+    n = src.stat().st_size
+    w.lookup = lambda sc,s: dict(id="1",path=str(src),duration=12,size=n)
+    for i,mode in enumerate(["sample","full","full"]):
+        token = str(i)*32
+        args = dict(action="encode",mode=mode,selection=w.json.dumps([["2","1",n],["3","9",n]]),crf=23,token=token)
+        assert w.run(args,{})["failed"] == 1
+        a,b = w.run(dict(action="status",token=token),{})["results"]
+        assert b.get("error") and 0 < a["ssim"] <= 1 and a["before"] != a["after"]
+        log = w.ff("-i",w.ROOT/token/a["file"],"-map","0","-f","null","-").stderr.split(b"Stream mapping")[0]
+        assert b"Video: hevc" in log and log.count(b"Audio:")== (0 if not i else 2)
+        print(mode,n,a["size"],a["ssim"])
+        try:
+            w.run(args,{})
+            raise AssertionError()
+        except FileExistsError:
+            pass
+        assert original == digest()
+
