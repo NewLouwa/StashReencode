@@ -1,8 +1,14 @@
-# Reencode 0.2.0
+# Reencode 0.2.1
 
 [English](../README.md)
 
-Version expérimentale locale. Sur une instance Linux isolée, prévoir python3 (3.10+) et ffmpeg 8 avec libx265, mjpeg et ssim dans le PATH. Monter un dossier privé accessible en écriture sous /reencode-output hors des bibliothèques. Monter les médias en lecture seule. Copier reencode.yml, reencode.js et worker.py ensemble dans plugins/reencode et recharger les plugins. Le moteur utilise la session locale de Stash sans clé API à saisir.
+## Installation
+
+Installer Reencode depuis le [catalogue NewLouwa](https://newlouwa.github.io/Stash-Plugins/index.yml) dans Paramètres → Plugins ou suivre les instructions manuelles ci-dessous. Réserver aux instances de confiance. Ouvrir la tuile Reencode ou la page `/reencode`. Avec Custom Links, consulter Extensions ou le groupe défini par l’administrateur. Les préférences personnelles restent prioritaires.
+
+En alternative à `/reencode-output`, créer `/localtmp/reencode-output` sur un volume persistant hors des dossiers analysés. Le premier chemin est prioritaire. Prévoir la taille du fichier source plus 2 Gio libres par encodage intégral. Ce contrôle préalable ne garantit pas la place nécessaire pour une sortie particulièrement volumineuse. Garder le dossier privé et gérer sa rétention. Aucun original supprimé, aucun import automatique.
+
+Plugin Stash pour Linux. Sur le serveur, prévoir python3 (3.10+) et ffmpeg 8 avec libx265, mjpeg et ssim dans le PATH. Monter un dossier privé accessible en écriture sous /reencode-output hors des bibliothèques. Monter les médias en lecture seule. Copier reencode.yml, reencode.js et worker.py ensemble dans plugins/reencode et recharger les plugins. Le moteur utilise la session locale de Stash sans clé API à saisir.
 
 Ouvrir Reencode depuis les catégories puis choisir Français. Analyser la bibliothèque, filtrer, sélectionner jusqu’à 20 scènes et comparer un extrait central sans audio avant de demander les copies complètes. Changer de filtre efface la sélection. Le navigateur mémorise la langue et la référence du dernier lot.
 

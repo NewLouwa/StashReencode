@@ -108,7 +108,7 @@ else (() => {
     }
     const invalid=(minimum!==''&&!/^[0-9]{1,2}$/.test(minimum)) || (auto&&!(+target>=0.9&&+target<=1));
     const locked=invalid||busy||!ids.length||!!(job&&!['done','interrupted'].includes(report?.state));
-    return h('main',{className:'container py-4'},
+    return h('main',{className:'container py-4', 'data-theme-source':typeof document!=='undefined'&&document.documentElement.hasAttribute('data-ember-locale')?'ember':'stash'},
       h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
       h('h2',null,'Reencode'),
       h('p',null,t('First file per scene · Insights estimates · * half the median rate (fewer than five HEVC/AV1 references).','Premier fichier par scène · Estimations Insights · * moitié du débit médian (moins de cinq références HEVC/AV1).')),
@@ -134,12 +134,12 @@ else (() => {
           button(t('Compare 10 s','Comparer 10 s'),()=>submit('sample'),locked,'primary'),
           button(t('Create MKV copies','Créer les copies MKV'),()=>submit('full'),locked))),
       job&&h('section',{className:'card p-3 mb-3'},
-        h('strong',null,'#'+job.id+' · /reencode-output/'+job.token+' · '+(report?.state==='interrupted'?t('Incomplete report · check queue','Rapport incomplet · vérifier la file'):report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
+        h('strong',null,'#'+job.id+' · '+(report?.folder||job.token)+' · '+(report?.state==='interrupted'?t('Incomplete report · check queue','Rapport incomplet · vérifier la file'):report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
         h('div',null,button(t('Dismiss report (does not cancel)','Masquer le rapport (sans annuler)'),()=>{delete localStorage.reJob;J(null);T(null)})),
         report?.strategy&&h('small',null,report.strategy==='auto'?'Auto · SSIM ≥ '+report.target:'CRF '+report.crf,
           report.mode==='full'&&report.minimum!=null?t(' · Minimum savings ',' · Économie minimale ')+report.minimum+'%':''),
         report?.results?.map((x,i)=>h('details',{key:i},
-          h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
+          h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='space'?t('Insufficient free space','Espace libre insuffisant'):x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
             x.skipped?'#'+x.scene+t(' · Not kept · ',' · Non conservé · ')+
               (x.skipped==='saving'?t('Savings below minimum','Gain sous le seuil'):
                 x.skipped==='sample'?t('No qualifying sample','Aucun extrait conforme'):t('Full SSIM below target','SSIM final insuffisant'))+
@@ -167,6 +167,7 @@ else (() => {
   }
   api.register.route(route,Page);
   api.patch.before('MainNavBar.MenuItems',props=>{
+    if(R.Children.toArray(props.children).some(x=>x?.props?.eventKey===route))return [props];
     const icon=h('svg',{className:'svg-inline--fa nav-menu-icon d-block d-xl-inline mb-2 mb-xl-0',width:'1em',height:'1em',viewBox:'0 0 24 24',stroke:'currentColor',fill:'none',strokeWidth:2},
       h('path',{d:'M3 9a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 15a9 9 0 0 1-16 3l-2-3m0 6v-6h6M10 9l5 3-5 3Z'}));
     const tile=h(Bootstrap.Nav.Link,{key:route,as:'div',eventKey:route,className:'col-4 col-sm-3 col-md-2 col-lg-auto'},

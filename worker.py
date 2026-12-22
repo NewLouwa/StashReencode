@@ -5,10 +5,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 import urllib.request
 
 ROOT = Path("/reencode-output")
+if not ROOT.is_dir() and Path("/localtmp/reencode-output").is_dir():
+    ROOT = Path("/localtmp/reencode-output")
 FF = "ffmpeg"
 
 
@@ -63,6 +66,8 @@ def encode(folder, item, sample, crf, sc, minimum=None, target=None):
     if (not src.is_file() or ROOT.resolve() in src.parents or duration <= 0
             or str(f["id"]) != str(fid) or int(size) != int(f["size"]) or stat.st_size != int(size)):
         raise ValueError("source")
+    if not sample and shutil.disk_usage(folder).free < stat.st_size + 2 * 1024**3:
+        raise ValueError("space")
     trials = []
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         tmp = Path(scratch) / "candidate.mkv"
@@ -128,7 +133,7 @@ def run(args, sc):
     for item in [*items, None]:
         temp = folder / "status.tmp"
         temp.write_text(json.dumps(dict(state="done" if item is None else "running",
-                                        results=results, mode=mode, crf=crf,
+                                        folder=str(folder), results=results, mode=mode, crf=crf,
                                         strategy=strategy, minimum=minimum, target=target)))
         os.replace(temp, status)
         if item is None:
@@ -136,12 +141,14 @@ def run(args, sc):
         try:
             results.append(encode(folder, item, mode == "sample", crf, sc, minimum, target))
         except Exception as exc:
-            results.append(dict(scene=item[0], error="source" if str(exc) in ("source", "changed") else type(exc).__name__))
+            results.append(dict(scene=item[0], error="space" if str(exc) == "space" else "source" if str(exc) in ("source", "changed") else type(exc).__name__))
     return {"failed": sum("error" in x for x in results)}
 
 
 if __name__ == "__main__":
     try:
+        if hasattr(os, "nice"):
+            os.nice(8)
         payload = json.load(sys.stdin)
         print(json.dumps({"output": run(payload["args"], payload["server_connection"])}))
     except Exception as exc:

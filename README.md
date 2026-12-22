@@ -1,8 +1,14 @@
-# Reencode 0.2.0
+# Reencode 0.2.1
 
 [Français](fr/README.md)
 
-Local experimental Stash plugin. In an isolated Linux instance, provide python3 (3.10+) and ffmpeg 8 with libx265, mjpeg and ssim on PATH. Mount a dedicated, private writable directory at /reencode-output outside all library paths. Keep media read-only. Copy reencode.yml, reencode.js and worker.py together into plugins/reencode and reload plugins. The worker uses the Stash session on loopback. No API key required.
+## Installation
+
+Install Reencode from the [NewLouwa catalog](https://newlouwa.github.io/Stash-Plugins/index.yml) under Settings → Plugins or follow the manual instructions below. Use only on a trusted instance. Open the Reencode tile or visit `/reencode`. With Custom Links, look under Plugins or the group assigned by your administrator. Personal layouts take priority.
+
+As an alternative to `/reencode-output`, pre-create `/localtmp/reencode-output` on a persistent volume outside scan roots. The first path takes priority. Allow the source file size plus 2 GiB free per full encode. This preflight estimate cannot guarantee space for unusually large outputs. Keep this folder private and manage retention yourself. No automatic deletion of originals, no library import.
+
+Stash plugin for Linux. On the server, provide python3 (3.10+) and ffmpeg 8 with libx265, mjpeg and ssim on PATH. Mount a dedicated, private writable directory at /reencode-output outside all library paths. Keep media read-only. Copy reencode.yml, reencode.js and worker.py together into plugins/reencode and reload plugins. The worker uses the Stash session on loopback. No API key required.
 
 Open Reencode in the category menu. Analyze the library, filter, select up to 20 scenes and compare a central video-only sample before requesting full copies. Changing filters clears selection. English is the default. The language switch and latest batch reference persist in this browser.
 
