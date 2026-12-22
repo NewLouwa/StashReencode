@@ -30,6 +30,39 @@ with sync_playwright() as p:
   assert any("Surcoût" in x for x in results) and any("Gain de" in x for x in results)
   page.reload()
   page.wait_for_selector('summary:has-text("Surcoût")')
+  click("Analyser la bibliothèque")
+  page.wait_for_selector("main tbody tr")
+  click("Les 20 premiers")
+  assert not page.locator("#re-auto").is_checked()
+  def batch():
+   old=page.evaluate("localStorage.reJob")
+   click("Créer les copies MKV")
+   page.wait_for_function("old=>localStorage.reJob!==old",arg=old)
+   page.wait_for_selector("strong:has-text('Terminé')",timeout=90000)
+   out=page.locator("summary").all_inner_texts()
+   print(out,flush=True)
+   return out
+  page.locator("#re-min").fill("100")
+  assert page.get_by_text("Créer les copies MKV",exact=True).is_disabled()
+  page.locator("#re-min").fill("20")
+  manual=batch()
+  assert "crf23-full" in manual[0] and "Gain sous le seuil" in manual[1]
+  page.locator("#re-auto").check()
+  page.locator("#re-target").fill("0.990")
+  automatic=batch()
+  assert "full.mkv" in automatic[0] and "Gain sous le seuil" in automatic[1]
+  print(page.locator("details p").all_text_contents(),flush=True)
+  page.reload()
+  page.wait_for_selector("#re-auto")
+  assert page.locator("#re-auto").is_checked() and page.locator("#re-min").input_value()=="20"
+  click("Analyser la bibliothèque")
+  page.wait_for_selector("main tbody tr")
+  page.locator("main tbody input").last.check()
+  page.locator("#re-target").fill("1")
+  assert "Aucun extrait conforme" in batch()[0]
+  page.locator("#re-auto").uncheck()
+  page.locator("#re-min").fill("")
+  assert "crf23-full" in batch()[0]
   page.evaluate("""()=>localStorage.reJob=JSON.stringify({id:"999999",selection:[],token:"f".repeat(32)})""")
   page.reload()
   page.wait_for_selector('strong:has-text("Rapport incomplet")',timeout=15000)

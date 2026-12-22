@@ -17,6 +17,8 @@ require('./reencode');
   await click('Français');
   await click('Les 20 premiers');
   await click('Comparer 10 s');
+  assert.equal(task.strategy,'manual');
+  assert.equal(task.minimum,'');
   assert.equal(task.mode,'sample');
   assert.deepEqual(JSON.parse(task.selection),[['7','12',123456]]);
   assert.match(ui.root.findByType('summary').children[0],/0.98/);

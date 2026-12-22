@@ -43,6 +43,9 @@ else (() => {
   function Page() {
     const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),
       [filter,F]=state('main'), [search,Q]=state(''), [busy,B]=state(false), [progress,P]=state(''),
+      [auto,setAuto]=state(localStorage.reStrategy==='auto'),
+      [minimum,setMinimum]=state(localStorage.reMinimum||''),
+      [target,setTarget]=state(localStorage.reSSIM||'0.990'),
       [crf,C]=state(23), [limit,N]=state(50), [job,J]=state(JSON.parse(localStorage.reJob||'null')),
       [report,T]=state(null), [err,E]=state('');
     const t=(en,fr)=>lang==='fr'?fr:en;
@@ -93,17 +96,18 @@ else (() => {
     async function submit(mode){
       const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
       const selection=selected.map(r=>[r.scene.id,r.f.id,r.size]);
-      if(mode==='full'&&!confirm(t('Create full copies? ','Créer les copies intégrales ? ')+selection.length+' × HEVC CRF '+crf))return;
+      if(mode==='full'&&!confirm(t('Create full copies? ','Créer les copies intégrales ? ')+selection.length+' × HEVC CRF '+(auto?'Auto · SSIM ≥ '+target:crf)+(minimum!==''?' · ≥ '+minimum+'%':'')))return;
       B(true); E('');
       try{
         await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',{a:{action:'status',token}});
         const data=await query('mutation($a:Map!){runPluginTask(plugin_id:"reencode",task_name:"Encode selection",args_map:$a)}',
-          {a:{action:'encode',mode,token,crf,selection:JSON.stringify(selection)}});
+          {a:{action:'encode',mode,token,crf,strategy:auto?'auto':'manual',target,minimum,selection:JSON.stringify(selection)}});
         const next={token,selection,id:data.runPluginTask};
         localStorage.reJob=JSON.stringify(next); T(null); J(next);
       }catch(e){E(e.message)}finally{B(false)}
     }
-    const locked=busy||!ids.length||!!(job&&!['done','interrupted'].includes(report?.state));
+    const invalid=(minimum!==''&&!/^[0-9]{1,2}$/.test(minimum)) || (auto&&!(+target>=0.9&&+target<=1));
+    const locked=invalid||busy||!ids.length||!!(job&&!['done','interrupted'].includes(report?.state));
     return h('main',{className:'container py-4'},
       h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
       h('h2',null,'Reencode'),
@@ -113,16 +117,36 @@ else (() => {
       h('div',{className:'card p-3 my-3'},
         h('h5',null,ids.length+'/20 · '+bytes(sum('size'))+t(' → estimated ',' → estimation ')+bytes(sum('size')-sum('gain'))+t(' · potential savings ',' · gain potentiel ')+bytes(sum('gain'))),
         h('p',null,t('Originals stay in place. Copies use extra space. Samples contain video only.','Les originaux restent en place. Les copies occupent de l’espace supplémentaire. Extraits sans audio.')),
-        h('div',null,'HEVC · CRF '+crf+' ',h('input',{type:'range',min:18,max:30,value:crf,onChange:e=>C(+e.target.value)}),
+        h('div',{className:'d-flex flex-wrap align-items-center'},
+          h('label',{className:'mr-4'},t('Minimum savings (%) ','Économie minimale (%) '),
+            h('input',{id:'re-min',type:'number',min:0,max:99,step:1,style:{width:'7em'},placeholder:t('Off','Désactivé'),value:minimum,
+              onChange:e=>setMinimum(localStorage.reMinimum=e.target.value)})),
+          h('label',{className:'mr-4'},h('input',{id:'re-auto',type:'checkbox',checked:auto,onChange:e=>{
+            localStorage.reStrategy=e.target.checked?'auto':'manual';setAuto(e.target.checked);
+          }}),t(' Auto CRF',' CRF automatique')),
+          auto?h('label',null,'SSIM ≥ ',h('input',{id:'re-target',type:'number',min:0.9,max:1,step:0.001,value:target,
+            onChange:e=>setTarget(localStorage.reSSIM=e.target.value)})):
+            h('label',null,'HEVC · CRF '+crf+' ',h('input',{type:'range',min:18,max:30,value:crf,onChange:e=>C(+e.target.value)}))),
+        h('small',null,t('Minimum applies to actual full copies only. Blank disables it.','Seuil sur la taille réelle des copies intégrales uniquement. Laisser vide pour désactiver.')),
+        auto&&h('small',null,t('Up to 7 sample encodes per file. Full copies must also meet the SSIM target.','Jusqu’à 7 essais par fichier. La copie complète doit aussi atteindre le SSIM demandé.')),
+        invalid&&h('span',{role:'alert'},t('Enter 0–99% (integer) and SSIM 0.9–1.','Saisir un entier de 0 à 99 % et un SSIM de 0,9 à 1.')),
+        h('div',null,
           button(t('Compare 10 s','Comparer 10 s'),()=>submit('sample'),locked,'primary'),
           button(t('Create MKV copies','Créer les copies MKV'),()=>submit('full'),locked))),
       job&&h('section',{className:'card p-3 mb-3'},
         h('strong',null,'#'+job.id+' · /reencode-output/'+job.token+' · '+(report?.state==='interrupted'?t('Incomplete report · check queue','Rapport incomplet · vérifier la file'):report?.state==='done'?t('Finished','Terminé'):t('Check Stash queue','Voir la file Stash'))),
         h('div',null,button(t('Dismiss report (does not cancel)','Masquer le rapport (sans annuler)'),()=>{delete localStorage.reJob;J(null);T(null)})),
+        report?.strategy&&h('small',null,report.strategy==='auto'?'Auto · SSIM ≥ '+report.target:'CRF '+report.crf,
+          report.mode==='full'&&report.minimum!=null?t(' · Minimum savings ',' · Économie minimale ')+report.minimum+'%':''),
         report?.results?.map((x,i)=>h('details',{key:i},
           h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
-            x.file+' · '+bytes(x.size)+' · SSIM '+x.ssim+(report.mode==='full'?difference(job.selection[i][2]-x.size):'')),
-          !x.error&&h('div',{className:'d-flex'},['before','after'].map((k,j)=>h('figure',{key:k,style:{width:'50%'}},
+            x.skipped?'#'+x.scene+t(' · Not kept · ',' · Non conservé · ')+
+              (x.skipped==='saving'?t('Savings below minimum','Gain sous le seuil'):
+                x.skipped==='sample'?t('No qualifying sample','Aucun extrait conforme'):t('Full SSIM below target','SSIM final insuffisant'))+
+              ' · CRF '+x.crf+' · SSIM '+x.ssim+(x.saving!=null?' · '+x.saving+'%':''):
+            x.file+' · '+bytes(x.size)+' · SSIM '+x.ssim+(report.mode==='full'?difference(job.selection[i][2]-x.size)+(x.saving!=null?' ('+x.saving+'%)':''):'')),
+          x.trials?.length>0&&h('p',null,t('Sample results','Essais sur extrait')+' · '+x.trials.map(a=>'CRF '+a.crf+' → '+a.ssim).join(' / ')),
+          !x.error&&!x.skipped&&h('div',{className:'d-flex'},['before','after'].map((k,j)=>h('figure',{key:k,style:{width:'50%'}},
             h('figcaption',null,j?'HEVC':'Original'),h('img',{width:'100%',alt:k,src:'data:image/jpeg;base64,'+x[k]}))))))),
       h('select',{value:filter,onChange:e=>{F(e.target.value);S([]);N(50)}},
         h('option',{value:'main'},t('Outside HEVC / AV1','Hors HEVC / AV1')),

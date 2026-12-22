@@ -1,4 +1,4 @@
-# Reencode 0.1.1
+# Reencode 0.2.0
 
 [Français](fr/README.md)
 
@@ -11,3 +11,11 @@ The first file of each scene supplies bitrate by resolution. The target is the u
 Lower CRF generally means higher quality and larger files. Check SSIM (1 means identical on compared frames), midpoint previews and playback. Timing differences can affect SSIM. Full MKVs request all streams with the first video reencoded. Unsupported tracks can fail. Check duration, sync, HDR, chapters and subtitles manually. Originals remain untouched. Budget space for copies and review partial files manually after failures. Reports contain private preview images. Dismissing a report leaves the task running. Check the Stash queue after interruption.
 
 Local tests use node test.js, node test_ui.js (React 18 and react-test-renderer 18) and python test_worker.py (imageio-ffmpeg and PyYAML). Validated with isolated Stash 0.32.1 and FFmpeg 8.0.1. Run test_stash.py only in a disposable offline environment with Playwright, Chromium and a clean Stash on loopback port 9999. It submits real encoding jobs. Use exactly two synthetic H.264 testsrc2 scenes (320x180 at 24 fps for 12 seconds at CRF 14 with two AAC tracks, and 256x144 at 25 fps for 3 seconds at default CRF without sound). The test checks both savings and expansion.
+
+## Savings and quality
+
+Manual CRF 23 is the default. Only checking Auto CRF enables automatic selection. This preference, the SSIM target and the savings threshold persist in this browser. Uncheck Auto CRF for manual control. Nothing starts until you request a comparison or confirm full copies.
+
+Leave minimum savings empty for no limit. Enter a whole percentage from 0 to 99. Zero rejects larger copies. Equality passes. The check uses exact bytes including audio and other streams, after encoding. Allow working space for the temporary MKV. Insights predictions do not prevent selection. Samples ignore the savings limit.
+
+Auto tests the central ten seconds (or the shorter clip) at CRF 30, 28, 26, 24, 22, 20 and 18 in order, stopping at the first SSIM at or above the target (0.990 initially, range 0.900–1). Each file is evaluated separately. Full jobs repeat sampling and check SSIM again across the full encode. If no sample qualifies or a final check fails, the report explains why and the temporary copy is discarded. Inspect the previews as SSIM does not guarantee perceived quality.

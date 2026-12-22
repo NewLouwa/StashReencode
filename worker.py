@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 ROOT = Path("/reencode-output")
@@ -37,7 +38,21 @@ def frame(path, pos):
     return base64.b64encode(data).decode()
 
 
-def encode(folder, item, sample, crf, sc):
+def measure(src, duration, tmp, sample, crf):
+    start = max(0, (duration-10)/2) if sample else 0
+    seek = ["-ss", start] if sample else []
+    mapping = ["-map", "0:v:0"] if sample else ["-map", "0", "-map_metadata", "0", "-map_chapters", "0"]
+    ff(*seek, "-i", src, *(["-t", 10] if sample else []), *mapping,
+       "-c", "copy", "-c:v:0", "libx265", "-preset", "medium", "-crf:v:0", crf,
+       "-x265-params", "pools=2", "-fps_mode:v:0", "passthrough", "-enc_time_base:v:0", "demux", tmp)
+    log = ff(*seek, "-i", src, "-i", tmp, "-filter_complex",
+             "[0:v:0]setpts=PTS-STARTPTS[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1",
+             "-an", "-sn", "-f", "null", "-").stderr
+    score = float(re.findall(rb"All:([0-9.]+)", log)[-1])
+    return score, start
+
+
+def encode(folder, item, sample, crf, sc, minimum=None, target=None):
     scene, fid, size = item
     if not all(re.fullmatch("[0-9]+", str(v)) for v in item):
         raise ValueError("selection")
@@ -48,25 +63,39 @@ def encode(folder, item, sample, crf, sc):
     if (not src.is_file() or ROOT.resolve() in src.parents or duration <= 0
             or str(f["id"]) != str(fid) or int(size) != int(f["size"]) or stat.st_size != int(size)):
         raise ValueError("source")
-    start = max(0, (duration-10)/2) if sample else 0
-    seek = ["-ss", start] if sample else []
-    name = f"{scene}-{fid}-crf{crf}-" + ("sample" if sample else "full") + ".mkv"
-    tmp = folder / (name + ".partial.mkv")
-    mapping = ["-map", "0:v:0"] if sample else ["-map", "0", "-map_metadata", "0", "-map_chapters", "0"]
-    ff(*seek, "-i", src, *(["-t", 10] if sample else []), *mapping,
-       "-c", "copy", "-c:v:0", "libx265", "-preset", "medium", "-crf:v:0", crf,
-       "-x265-params", "pools=2", "-fps_mode:v:0", "passthrough", "-enc_time_base:v:0", "demux", tmp)
-    log = ff(*seek, "-i", src, "-i", tmp, "-filter_complex",
-             "[0:v:0]setpts=PTS-STARTPTS[a];[1:v:0]setpts=PTS-STARTPTS[b];[a][b]ssim=shortest=1",
-             "-an", "-sn", "-f", "null", "-").stderr
-    score = float(re.findall(rb"All:([0-9.]+)", log)[-1])
-    pos = min(duration, 10)/2 if sample else duration/2
-    result = dict(scene=scene, file=name, size=tmp.stat().st_size, ssim=score,
-                  before=frame(src, start+pos), after=frame(tmp, pos))
-    if src.stat().st_mtime_ns != stat.st_mtime_ns or src.stat().st_size != stat.st_size:
-        raise ValueError("changed")
-    tmp.rename(folder / name)
-    return result
+    trials = []
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        tmp = Path(scratch) / "candidate.mkv"
+        if target is not None:
+            for crf in range(30, 17, -2):
+                score, start = measure(src, duration, tmp, True, crf)
+                trials.append(dict(crf=crf, ssim=score))
+                if score >= target:
+                    break
+                tmp.unlink()
+            else:
+                return dict(scene=scene, skipped="sample", trials=trials, ssim=score, crf=crf)
+            if not sample:
+                tmp.unlink()
+        if target is None or not sample:
+            score, start = measure(src, duration, tmp, sample, crf)
+        name = f"{scene}-{fid}-crf{crf}-" + ("sample" if sample else "full") + ".mkv"
+        actual = tmp.stat().st_size
+        result = dict(scene=scene, size=actual, ssim=score, crf=crf, trials=trials)
+        if not sample:
+            result["saving"] = round(100 * (stat.st_size - actual) / stat.st_size, 3)
+            if target is not None and score < target:
+                return dict(result, skipped="quality")
+            if minimum is not None and actual * 100 > stat.st_size * (100 - minimum):
+                return dict(result, skipped="saving")
+        pos = min(duration, 10)/2 if sample else duration/2
+        result.update(file=name, before=frame(src, start+pos), after=frame(tmp, pos))
+        if src.stat().st_mtime_ns != stat.st_mtime_ns or src.stat().st_size != stat.st_size:
+            raise ValueError("changed")
+        if (folder / name).exists():
+            raise FileExistsError(name)
+        tmp.rename(folder / name)
+        return result
 
 
 def run(args, sc):
@@ -83,17 +112,29 @@ def run(args, sc):
     if (args["action"] != "encode" or mode not in ("sample", "full")
             or not 18 <= crf <= 30 or not 1 <= len(items) <= 20):
         raise ValueError("options")
+    # Stash Map fields can be strings. Only an explicit mode enables probing.
+    strategy = args.get("strategy", "manual")
+    if strategy not in ("manual", "auto"):
+        raise ValueError("strategy")
+    target = float(args["target"]) if strategy == "auto" else None
+    if target is not None and not 0.9 <= target <= 1:
+        raise ValueError("target")
+    value = str(args.get("minimum", ""))
+    if value and not re.fullmatch(r"[0-9]{1,2}", value):
+        raise ValueError("minimum")
+    minimum = int(value) if value else None
     folder.mkdir(mode=0o700)
     results = []
     for item in [*items, None]:
         temp = folder / "status.tmp"
         temp.write_text(json.dumps(dict(state="done" if item is None else "running",
-                                        results=results, mode=mode, crf=crf)))
+                                        results=results, mode=mode, crf=crf,
+                                        strategy=strategy, minimum=minimum, target=target)))
         os.replace(temp, status)
         if item is None:
             break
         try:
-            results.append(encode(folder, item, mode == "sample", crf, sc))
+            results.append(encode(folder, item, mode == "sample", crf, sc, minimum, target))
         except Exception as exc:
             results.append(dict(scene=item[0], error="source" if str(exc) in ("source", "changed") else type(exc).__name__))
     return {"failed": sum("error" in x for x in results)}

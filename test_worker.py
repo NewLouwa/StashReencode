@@ -32,3 +32,33 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         except FileExistsError:
             pass
         assert original == digest()
+    # Exercise exact byte boundaries without depending on codec build.
+    fixed = src.parent / "fixed"
+    fixed.write_bytes(bytes(1000))
+    w.lookup = lambda sc,s: dict(id="1",path=str(fixed),duration=12,size=1000)
+    w.frame = lambda *a: "preview"
+    def fake_measure(source, duration, tmp, sample, crf):
+        tmp.write_bytes(bytes(800))
+        return (0.999 if sample else 0.980), 0
+    w.measure = fake_measure
+    for i, (options, reason) in enumerate([
+        (dict(minimum="20"), None),
+        (dict(minimum="21"), "saving"),
+        (dict(strategy="auto", target="0.99"), "quality"),
+        (dict(strategy="auto", target="1"), "sample"),
+        (dict(target="1"), None),
+    ], 3):
+        token = str(i)*32
+        task = dict(args, token=token, selection="[[2,1,1000]]", **options)
+        assert not w.run(task,{})["failed"]
+        res = w.run(dict(action="status",token=token),{})["results"][0]
+        assert res.get("skipped") == reason
+        assert bool(res["trials"]) == (options.get("strategy") == "auto")
+        assert len(list((w.ROOT/token).iterdir())) == (1 if reason else 2)
+    for opts in [dict(strategy="auto",target="nan"),dict(minimum="100"),dict(strategy="true")]:
+        try:
+            w.run(dict(args,token="e"*32,**opts),{})
+            raise AssertionError("invalid settings accepted")
+        except ValueError:
+            pass
+    print("Threshold, explicit opt-in and SSIM checks passed")

@@ -1,4 +1,4 @@
-# Reencode 0.1.1
+# Reencode 0.2.0
 
 [English](../README.md)
 
@@ -11,3 +11,11 @@ Le premier fichier de chaque scène sert au calcul par résolution. La cible est
 Un CRF plus bas favorise généralement la qualité et augmente la taille. Examiner le SSIM (1 pour des images comparées identiques), les aperçus à mi-parcours et la lecture. Un décalage temporel peut fausser le SSIM. Le MKV complet demande toutes les pistes et réencode la première vidéo. Une piste incompatible peut provoquer un échec. Vérifier durée, synchronisation, HDR, chapitres et sous-titres. Les originaux restent en place. Prévoir de la place pour les copies et contrôler les fichiers partiels après échec. Les rapports contiennent des aperçus privés. Masquer un rapport laisse la tâche active. Vérifier la file Stash après interruption.
 
 Tests locaux avec node test.js, node test_ui.js (React 18 et react-test-renderer 18) et python test_worker.py (imageio-ffmpeg et PyYAML). Intégration validée sous Stash 0.32.1 isolé avec FFmpeg 8.0.1. Exécuter test_stash.py uniquement dans un environnement jetable hors réseau avec Playwright, Chromium et une instance vierge sur le port local 9999. Ce test lance des encodages réels. Utiliser exactement deux scènes H.264 synthétiques testsrc2 (320×180 à 24 i/s pendant 12 s en CRF 14 avec deux pistes AAC, puis 256×144 à 25 i/s pendant 3 s en CRF par défaut sans son). Le test vérifie le gain et le surcoût.
+
+## Économie et qualité
+
+Le CRF manuel 23 est le réglage initial. Seule la case « CRF automatique » active la sélection automatique. Le navigateur mémorise cette préférence, le SSIM cible et le seuil de gain. Décocher la case rétablit le mode manuel. Il faut toujours demander une comparaison ou confirmer la création des copies.
+
+Laisser le seuil vide pour le désactiver. Saisir un pourcentage entier de 0 à 99. Zéro refuse les copies plus volumineuses. Une économie égale au seuil est acceptée. Le contrôle utilise la taille réelle en octets après encodage, audio et autres pistes inclus. Prévoir de la place pour le MKV temporaire. Les estimations Insights ne bloquent aucune sélection. Le seuil ne s’applique pas aux extraits.
+
+Le mode automatique teste les dix secondes centrales, ou toute la vidéo si elle est plus courte, aux CRF 30, 28, 26, 24, 22, 20 puis 18. Il retient pour chaque fichier le premier résultat atteignant le SSIM cible (0,990 initialement, entre 0,900 et 1). Une demande de copie intégrale refait les essais et contrôle aussi le SSIM final. Si aucun extrait ne convient ou si un contrôle final échoue, le rapport indique la raison et la copie temporaire est supprimée. Vérifier les aperçus car le SSIM ne garantit pas la qualité perçue.
