@@ -1,6 +1,6 @@
 - id: reencode
   name: Reencode
-  version: "0.2.1"
-  date: "2026-12-22 21:07:43"
-  path: dist/reencode-0.2.1.zip
-  sha256: 5018c091bf55421f441d97e69c07b721a6582351fc77d7c3525ffa0fcb951284
+  version: "0.3.0"
+  date: "2026-12-30 07:43:22"
+  path: dist/reencode-0.3.0.zip
+  sha256: ddc6aa9c35ed2681e7ea2a9143a455725f1f95f232e40115c11d5fe841d28695

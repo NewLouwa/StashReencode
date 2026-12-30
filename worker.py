@@ -7,6 +7,7 @@ import subprocess
 import sys
 import shutil
 import tempfile
+import time
 import urllib.request
 
 ROOT = Path("/reencode-output")
@@ -104,6 +105,11 @@ def encode(folder, item, sample, crf, sc, minimum=None, target=None):
 
 
 def run(args, sc):
+    if args.get("action") == "containers":
+        feed = ROOT / "containers.json"
+        if not feed.is_file() or feed.is_symlink() or feed.stat().st_size > 1_000_000:
+            return dict(batches=[])
+        return dict(now=int(time.time()), batches=json.loads(feed.read_bytes())["batches"])
     token = args["token"]
     if not re.fullmatch("[a-f0-9]{32}", token) or not ROOT.is_dir():
         raise ValueError("output")

@@ -1,4 +1,4 @@
-# Reencode 0.2.1
+# Reencode 0.3.0
 
 [English](../README.md)
 
@@ -25,3 +25,11 @@ Le CRF manuel 23 est le réglage initial. Seule la case « CRF automatique » ac
 Laisser le seuil vide pour le désactiver. Saisir un pourcentage entier de 0 à 99. Zéro refuse les copies plus volumineuses. Une économie égale au seuil est acceptée. Le contrôle utilise la taille réelle en octets après encodage, audio et autres pistes inclus. Prévoir de la place pour le MKV temporaire. Les estimations Insights ne bloquent aucune sélection. Le seuil ne s’applique pas aux extraits.
 
 Le mode automatique teste les dix secondes centrales, ou toute la vidéo si elle est plus courte, aux CRF 30, 28, 26, 24, 22, 20 puis 18. Il retient pour chaque fichier le premier résultat atteignant le SSIM cible (0,990 initialement, entre 0,900 et 1). Une demande de copie intégrale refait les essais et contrôle aussi le SSIM final. Si aucun extrait ne convient ou si un contrôle final échoue, le rapport indique la raison et la copie temporaire est supprimée. Vérifier les aperçus car le SSIM ne garantit pas la qualité perçue.
+
+## Suivi des conteneurs
+
+La page consulte les lots externes toutes les 20 secondes. Un observateur Linux facultatif lit le dernier horodatage Matroska ou estime la progression à partir des octets lus. Le contrôle SSIM a sa propre étape. Les estimations dépendent du débit moyen, de la résolution et du nombre d’images. Elles excluent les futurs contrôles SSIM. Un avertissement apparaît après 90 secondes sans données fraîches.
+
+Sur un hôte Docker de confiance, lancer monitor.py toutes les 20 secondes avec --jobs (parent des dossiers de travail), --output (chemin hôte des sorties du conteneur) et --feed (chemin hôte de containers.json dans le répertoire de sortie du plugin Stash). Ne pas exposer le socket Docker à Stash. L’observateur requiert un accès Docker et la lecture des informations des processus FFmpeg. Garder le fichier privé et lisible par Stash. Les tâches Stash classiques fonctionnent sans cet observateur.
+
+Les lots externes pris en charge sont séquentiels, manuels et intégraux. Le nom du conteneur commence par reencode- puis les huit premiers caractères hexadécimaux du jeton. Monter le travail sous /job et les sorties sous /reencode-output. Le fichier batch.json contient un tableau de deux éléments, les arguments du moteur et les métadonnées par identifiant de scène avec path (chemin dans le conteneur), size, duration, width, height et frame_rate (30 par défaut). Le fichier facultatif frame_rates.json corrige les cadences par identifiant. Les conteneurs FFmpeg génériques ne sont pas détectés.

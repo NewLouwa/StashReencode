@@ -40,6 +40,56 @@ else (() => {
     if(data.errors || !data.data) throw Error(data.errors?.[0]?.message || res.status);
     return data.data;
   }
+  function Containers({t,lang}){
+    const [data,setData]=state(null), [offline,setOffline]=state(false);
+    R.useEffect(()=>{
+      let closed=false,timer;
+      async function refresh(){
+        try{
+          const d=await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',{a:{action:'containers'}});
+          if(!closed){setData(d.runPluginOperation);setOffline(false)}
+        }catch(e){if(!closed)setOffline(true)}
+        if(!closed)timer=setTimeout(refresh,20000);
+      }
+      refresh();
+      return ()=>{closed=true;clearTimeout(timer)};
+    },[]);
+    const labels={encode:t('Encoding','Encodage'),verify:t('Checking SSIM','Contrôle SSIM'),
+      queued:t('Queued','En attente'),starting:t('Starting','Démarrage'),finalize:t('Finalizing','Finalisation'),
+      done:t('Completed','Terminé'),error:t('Failed','Échec'),skipped:t('Not kept','Non conservé'),stopped:t('Stopped','Arrêté')};
+    function duration(s){
+      const m=Math.ceil(s/60);
+      return !m?'< 1 min':(m>=60?Math.floor(m/60)+' h ':'')+(m%60)+' min';
+    }
+    const pct=n=>n.toLocaleString(lang,{maximumFractionDigits:1})+' %';
+    return h(R.Fragment,null,
+      offline&&h('p',{role:'alert'},t('Container tracking unavailable','Suivi des conteneurs indisponible')),
+      data?.batches?.map(b=>{
+        const active=b.rows.some(x=>['starting','encode','verify','finalize','queued'].includes(x.phase));
+        const stale=offline||data.now-b.at>90;
+        const remaining=b.rows.filter(x=>['encode','queued','verify','starting','finalize'].includes(x.phase));
+        const known=remaining.every(x=>(x.eta??x.estimate)!=null);
+        const eta=remaining.reduce((total,x)=>total+(x.eta??x.estimate??0),0);
+        const weight=b.rows.reduce((a,x)=>a+x.work,0);
+        const percent=b.rows.reduce((a,x)=>a+x.work*(['done','verify','finalize','skipped','error'].includes(x.phase)?100:x.percent),0)/weight;
+        return h('section',{key:b.name,className:'card p-3 mb-3',id:b.name},
+          h('div',{className:'d-flex flex-wrap justify-content-between align-items-baseline'},
+            h('h4',null,t('Container jobs','Encodages du conteneur')),
+            h('small',null,b.name+' · CRF '+b.crf+' · '+t('Updated ','Actualisé à ')+new Date(b.at*1000).toLocaleTimeString(lang))),
+          active&&stale?h('p',{className:'text-warning'},t('Last known progress · updates interrupted','Dernier état connu · suivi interrompu')):
+            active&&h('p',null,t('Batch encoding ≈ ','Encodage du lot ≈ ')+pct(percent)+
+              (known?' · ≈ '+duration(eta)+t(' remaining, excluding future SSIM checks',' restantes, hors futurs contrôles SSIM'):''),
+              h('small',{className:'d-block'},t('Estimate weighted by pixels and frames. Refreshes every 20 s.','Estimation pondérée par résolution et nombre d’images. Actualisation toutes les 20 s.'))),
+          b.rows.map(x=>h('div',{key:x.id,className:'border-top py-2'},
+            h('div',{className:'d-flex flex-wrap justify-content-between align-items-center'},
+              h('span',null,h('a',{href:'/scenes/'+x.id},'#'+x.id),' · '+x.width+'×'+x.height+' · '+(x.size/1e9).toLocaleString(lang,{maximumFractionDigits:2})+t(' GB',' Go')),
+              h('span',null,labels[x.phase]+' · '+(x.basis==='bytes'?'≈ ':'')+pct(x.percent),
+                !stale&&x.eta!=null?' · ≈ '+duration(x.eta)+t(' left in this step',' restantes sur cette étape'):'',
+                !stale&&x.estimate!=null?t(' · Expected runtime ≈ ',' · Durée estimée ≈ ')+duration(x.estimate):'',
+                x.ssim!=null?' · SSIM '+x.ssim:'',x.saving!=null?t(' · Savings ',' · Gain ')+pct(x.saving):'')),
+            h('progress',{value:x.percent,max:100,'aria-label':'#'+x.id+' '+labels[x.phase],style:{width:'100%',height:'12px',accentColor:x.phase==='error'?'#d85a57':'var(--ember, #25a08d)'}}))));
+      }));
+  }
   function Page() {
     const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),
       [filter,F]=state('main'), [search,Q]=state(''), [busy,B]=state(false), [progress,P]=state(''),
@@ -111,6 +161,7 @@ else (() => {
     return h('main',{className:'container py-4', 'data-theme-source':typeof document!=='undefined'&&document.documentElement.hasAttribute('data-ember-locale')?'ember':'stash'},
       h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
       h('h2',null,'Reencode'),
+      h(Containers,{t,lang}),
       h('p',null,t('First file per scene · Insights estimates · * half the median rate (fewer than five HEVC/AV1 references).','Premier fichier par scène · Estimations Insights · * moitié du débit médian (moins de cinq références HEVC/AV1).')),
       button(t('Analyze library','Analyser la bibliothèque'),scan,busy,'primary'),' ',progress,
       err&&h('p',{role:'alert'},err),

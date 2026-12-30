@@ -1,4 +1,4 @@
-# Reencode 0.2.1
+# Reencode 0.3.0
 
 [Français](fr/README.md)
 
@@ -25,3 +25,11 @@ Manual CRF 23 is the default. Only checking Auto CRF enables automatic selection
 Leave minimum savings empty for no limit. Enter a whole percentage from 0 to 99. Zero rejects larger copies. Equality passes. The check uses exact bytes including audio and other streams, after encoding. Allow working space for the temporary MKV. Insights predictions do not prevent selection. Samples ignore the savings limit.
 
 Auto tests the central ten seconds (or the shorter clip) at CRF 30, 28, 26, 24, 22, 20 and 18 in order, stopping at the first SSIM at or above the target (0.990 initially, range 0.900–1). Each file is evaluated separately. Full jobs repeat sampling and check SSIM again across the full encode. If no sample qualifies or a final check fails, the report explains why and the temporary copy is discarded. Inspect the previews as SSIM does not guarantee perceived quality.
+
+## Container progress
+
+The page checks for external batches every 20 seconds. An optional Linux observer reads the latest Matroska cluster timestamp or approximates progress from input bytes when needed. SSIM verification is a separate stage. Estimates use average throughput and the number of pixels and frames. They exclude future verification passes. Stale data is flagged after 90 seconds.
+
+For trusted Docker hosts only. Run monitor.py on the host using a timer every 20 seconds with --jobs (parent of job directories), --output (host path of the worker output volume) and --feed (host path of containers.json inside the Stash output directory). Do not expose the Docker socket to Stash. The observer needs Docker access and permission to read FFmpeg process information. Keep the feed private and readable by Stash. No observer is needed for ordinary Stash jobs.
+
+The observer expects sequential manual full jobs named reencode- followed by the first eight hex characters of the batch token. Mount the job directory at /job and outputs at /reencode-output. The batch.json file contains a two-element array of worker arguments and a map of scene IDs to file metadata including the in-container input path, size, duration, width, height and optional frame_rate (default 30). Optional frame_rates.json maps scene IDs to overrides. It does not discover arbitrary FFmpeg containers.
