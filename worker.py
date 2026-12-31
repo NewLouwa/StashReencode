@@ -104,7 +104,39 @@ def encode(folder, item, sample, crf, sc, minimum=None, target=None):
         return result
 
 
+def review(args):
+    import secrets
+    bus = ROOT / 'review'
+    view = bus / 'view.json'
+    if not view.is_file() or view.is_symlink() or bus.is_symlink():
+        return dict(enabled=False)
+    op = args.get('op')
+    if op=='list':
+        data = json.loads(view.read_bytes())
+        return dict(data, enabled=True, stale=time.time()-data['at']>180)
+    if op=='result':
+        request = args['request']
+        if not re.fullmatch('[a-f0-9]{32}',request):
+            raise ValueError('request')
+        reply = bus/(request+'.reply')
+        if not reply.is_file() or reply.is_symlink():
+            return dict(wait=True)
+        return json.loads(reply.read_bytes())
+    if op not in ('accept','reject','restore','settings','preview') or time.time()-view.stat().st_mtime>180:
+        raise ValueError('offline')
+    request = secrets.token_hex(16)
+    payload = {k:args[k] for k in ('op','id','offset','days','target','gain','auto') if k in args}
+    if len(json.dumps(payload))>2048:
+        raise ValueError('options')
+    with tempfile.NamedTemporaryFile('w',dir=bus,delete=False) as tmp:
+        json.dump(payload,tmp)
+    os.replace(tmp.name,bus/(request+'.request'))
+    return dict(request=request)
+
+
 def run(args, sc):
+    if args.get("action") == "review":
+        return review(args)
     if args.get("action") == "containers":
         feed = ROOT / "containers.json"
         if not feed.is_file() or feed.is_symlink() or feed.stat().st_size > 1_000_000:

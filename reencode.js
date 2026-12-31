@@ -90,6 +90,116 @@ else (() => {
             h('progress',{value:x.percent,max:100,'aria-label':'#'+x.id+' '+labels[x.phase],style:{width:'100%',height:'12px',accentColor:x.phase==='error'?'#d85a57':'var(--ember, #25a08d)'}}))));
       }));
   }
+  function Review({t,lang,bytes}){
+    const [view,setView]=state(null), [edit,setEdit]=state(null), [clip,setClip]=state(null),
+      [pending,setPending]=state(''), [notice,setNotice]=state(''), [error,setError]=state('');
+    async function call(op,options={}){
+      const data=await query('mutation($a:Map!){runPluginOperation(plugin_id:"reencode",args:$a)}',
+        {a:{action:'review',op,...options}});
+      return data.runPluginOperation;
+    }
+    R.useEffect(()=>{
+      let stopped=false,timer;
+      async function refresh(){
+        try{
+          const data=await call('list');
+          if(!stopped)setView(data);
+        }catch(e){if(!stopped)setView(old=>old&&({...old,stale:true}))}
+        if(!stopped)timer=setTimeout(refresh,15000);
+      }
+      refresh();return ()=>{stopped=true;clearTimeout(timer)};
+    },[]);
+    R.useEffect(()=>()=>{if(clip)URL.revokeObjectURL(clip.url)},[clip]);
+    if(!view?.enabled)return null;
+    const cfg=view.settings, busy=!!pending||view.stale;
+    const fmt=n=>n.toLocaleString(lang,{maximumFractionDigits:2});
+    const rows=view.items.filter(x=>x.state==='pending'), trash=view.items.filter(x=>x.state==='trash');
+    const btn=(label,fn,style='secondary',disabled=false)=>h('button',{className:'btn btn-sm m-1 btn-'+style,disabled:busy||disabled,onClick:fn},label);
+    const msg={
+      accept:t('Make HEVC the primary file and move the original to trash for '+cfg.days+' days?',
+        'Utiliser la copie HEVC et placer l’original dans la corbeille pendant '+cfg.days+' jours ?'),
+      reject:t('Permanently delete only the encoded copy?','Supprimer définitivement la copie réencodée uniquement ?'),
+      restore:t('Restore the original and return HEVC to review?','Restaurer l’original et remettre la copie HEVC à valider ?'),
+      settings:t('Apply these server settings to future batches?','Appliquer ces réglages du serveur aux prochains lots ?')
+    };
+    async function act(op,x={},options={}){
+      if(pending)return;
+      if(msg[op]&&!confirm((x.scene?'#'+x.scene+' · ':'')+msg[op]+(op==='settings'&&options.auto==='on'?
+        t(' Automatic replacement will be enabled.',' Le remplacement automatique sera activé.') : '')))return;
+      setNotice('');setError('');setPending(op);setClip(null);
+      try{
+        const {request}=await call(op,{id:x.id,...options});
+        if(!request)throw Error('offline');
+        for(let i=0;i<360;i++){
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          const result=await call('result',{request});
+          if(result.wait)continue;
+          if(result.error)throw Error(result.error);
+          if(result.clip){
+            const blob=new Blob([Uint8Array.from(atob(result.clip),c=>c.charCodeAt(0))],{type:'video/mp4'});
+            setClip({id:x.id,url:URL.createObjectURL(blob)});
+          }else{
+            setNotice(t('Saved','Enregistré')+(x.scene?' · #'+x.scene:''));
+            setEdit(null);
+          }
+          return;
+        }
+        throw Error('timeout');
+      }catch(e){
+        const errors={busy:t('Stash is busy. Try again when the queue is empty.','File Stash occupée. Réessayer quand elle sera vide.'),
+          tracks:t('Duration or track mismatch.','Durée ou pistes différentes.'),
+          changed:t('Files changed. Check the scene.','Fichiers modifiés. Vérifier la scène.'),
+          collision:t('File conflict.','Conflit de fichiers.')};
+        setError(errors[e.message]||t('Check the operation before retrying. ','Vérifier l’opération avant de réessayer. ')+e.message);
+      }finally{setPending('');setView(await call('list').catch(()=>({...view,stale:true})))}
+    }
+    function card(x){
+      const isTrash=x.state==='trash';
+      return h('article',{key:x.id,className:'border-top py-3'},
+        h('a',{href:'/scenes/'+x.scene,target:'_blank',rel:'noopener'},'#'+x.scene+' · '+x.title),
+        h('div',null,bytes(x.old)+' → '+bytes(x.size)+' · '+fmt(x.gain)+' % · SSIM '+x.ssim),
+        x.error&&h('div',{className:'text-warning'},t('Check required','Vérification requise')+' · '+x.error),
+        isTrash?h('div',null,t('Original scheduled for deletion on ','Suppression de l’original prévue le ')+
+          new Date(x.expires*1000).toLocaleString(lang),btn(t('Restore','Restaurer'),()=>act('restore',x),'primary')):
+        h('div',null,
+          btn(t('Compare','Comparer'),()=>act('preview',x,{offset:50}),'primary'),
+          btn(t('Accept and replace','Accepter et remplacer'),()=>act('accept',x),'success'),
+          btn(t('Reject copy','Refuser la copie'),()=>act('reject',x),'outline-danger')),
+        clip?.id===x.id&&h('div',{className:'my-2'},
+          h('div',{className:'d-flex justify-content-around'},h('b',null,'Original'),h('b',null,'HEVC')),
+          h('video',{key:clip.url,src:clip.url,controls:true,autoPlay:true,muted:true,loop:true,playsInline:true,style:{width:'100%'}}),
+          h('small',null,t('Silent 8 s previews · scaled for comparison','Aperçus muets de 8 s · résolution réduite')),
+          [10,50,90].map(offset=>h(R.Fragment,{key:offset},btn(offset+' %',()=>act('preview',x,{offset})))),
+          btn(t('Close','Fermer'),()=>setClip(null))));
+    }
+    const input=(key,label,min,max,step=1)=>h('label',{className:'mr-3'},label+' ',
+      h('input',{id:'re-review-'+key,type:'number',min,max,step,value:edit[key],style:{width:'6em'},
+        onChange:e=>setEdit({...edit,[key]:e.target.value})}));
+    return h('section',{className:'card p-3 mb-3',id:'re-review'},
+      h('div',{className:'d-flex flex-wrap justify-content-between align-items-center'},
+        h('h4',null,t('To review','À valider')+' · '+rows.length),
+        btn(t('Replacement settings','Réglages du remplacement'),()=>setEdit(edit?null:{...cfg}))),
+      h('div',null,t('Trash','Corbeille')+' · '+cfg.days+t(' days',' jours')+' · '+
+        (cfg.auto?t('Auto replacement','Remplacement auto')+' ≥ '+cfg.gain+' % · SSIM ≥ '+cfg.target:
+          t('Manual approval','Validation manuelle'))),
+      edit&&h('div',{className:'p-2 my-2 border rounded'},
+        input('days',t('Retention (days)','Rétention (jours)'),1,365),
+        h('label',null,h('input',{id:'re-replace',type:'checkbox',checked:edit.auto,onChange:e=>setEdit({...edit,auto:e.target.checked})}),
+          t(' Automatically replace future batches',' Remplacer automatiquement les prochains lots')),
+        edit.auto&&h('div',null,input('gain',t('Minimum savings (%)','Gain minimal (%)'),0,99),
+          input('target','SSIM ≥',0.9,1,0.001)),
+        h('p',null,t('Server-wide. Current batches stay manual. Existing trash dates are unchanged.',
+          'Réglage global. Les lots déjà lancés restent manuels. Les dates de suppression existantes ne changent pas.')),
+        btn(t('Save settings','Enregistrer les réglages'),()=>act('settings',{},{
+          days:+edit.days,auto:edit.auto?'on':'off',gain:+edit.gain,target:+edit.target
+        }),'primary',!Number.isInteger(+edit.days)||+edit.days<1||+edit.days>365||edit.gain===''||+edit.gain<0||+edit.gain>99||+edit.target<0.9||+edit.target>1)),
+      view.stale&&h('p',{role:'alert'},t('Review service offline','Service de validation indisponible')),
+      pending&&h('p',{role:'status'},pending==='preview'?t('Preparing comparison…','Préparation de la comparaison…'):t('Processing…','Traitement en cours…')),
+      notice&&h('p',{role:'status'},notice),error&&h('p',{role:'alert'},error),
+      view.items.filter(x=>x.state==='recover').map(x=>h('p',{key:x.id,role:'alert'},'#'+x.scene+t(' · Interrupted. Inspect files before recovery.',' · Opération interrompue. Vérifier les fichiers avant récupération.'))),
+      rows.map(card),
+      h('details',null,h('summary',null,t('Trash','Corbeille')+' · '+trash.length),trash.map(card)));
+  }
   function Page() {
     const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),
       [filter,F]=state('main'), [search,Q]=state(''), [busy,B]=state(false), [progress,P]=state(''),
@@ -161,13 +271,14 @@ else (() => {
     return h('main',{className:'container py-4', 'data-theme-source':typeof document!=='undefined'&&document.documentElement.hasAttribute('data-ember-locale')?'ember':'stash'},
       h('div',{className:'float-right'},button(lang==='fr'?'English':'Français',()=>L(localStorage.reLang=t('fr','en')))),
       h('h2',null,'Reencode'),
+      h(Review,{t,lang,bytes}),
       h(Containers,{t,lang}),
       h('p',null,t('First file per scene · Insights estimates · * half the median rate (fewer than five HEVC/AV1 references).','Premier fichier par scène · Estimations Insights · * moitié du débit médian (moins de cinq références HEVC/AV1).')),
       button(t('Analyze library','Analyser la bibliothèque'),scan,busy,'primary'),' ',progress,
       err&&h('p',{role:'alert'},err),
       h('div',{className:'card p-3 my-3'},
         h('h5',null,ids.length+'/20 · '+bytes(sum('size'))+t(' → estimated ',' → estimation ')+bytes(sum('size')-sum('gain'))+t(' · potential savings ',' · gain potentiel ')+bytes(sum('gain'))),
-        h('p',null,t('Originals stay in place. Copies use extra space. Samples contain video only.','Les originaux restent en place. Les copies occupent de l’espace supplémentaire. Extraits sans audio.')),
+        h('p',null,t('Copies use extra space until approved replacements expire from trash. Samples contain video only.','Les copies prennent de la place jusqu’à la purge des originaux remplacés. Extraits sans audio.')),
         h('div',{className:'d-flex flex-wrap align-items-center'},
           h('label',{className:'mr-4'},t('Minimum savings (%) ','Économie minimale (%) '),
             h('input',{id:'re-min',type:'number',min:0,max:99,step:1,style:{width:'7em'},placeholder:t('Off','Désactivé'),value:minimum,
