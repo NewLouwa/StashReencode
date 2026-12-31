@@ -111,16 +111,24 @@ def review(args):
     if not view.is_file() or view.is_symlink() or bus.is_symlink():
         return dict(enabled=False)
     op = args.get('op')
-    if op=='list':
+    if op in ('list','progress'):
+        now=time.time()
+        try:
+            progress=json.loads((bus/'progress.json').read_bytes())
+        except FileNotFoundError:
+            progress=None
+        if op=='progress':
+            return dict(progress=progress,now=now)
+
         data = json.loads(view.read_bytes())
-        return dict(data, enabled=True, stale=time.time()-data['at']>180)
+        return dict(data, enabled=True, progress=progress, now=now, stale=now-max(data['at'],(progress or {}).get('at',0))>180)
     if op=='result':
         request = args['request']
         if not re.fullmatch('[a-f0-9]{32}',request):
             raise ValueError('request')
         reply = bus/(request+'.reply')
         if not reply.is_file() or reply.is_symlink():
-            return dict(wait=True)
+            return dict(wait=True, **review({'op':'progress'}))
         return json.loads(reply.read_bytes())
     if op not in ('accept','reject','restore','settings','preview') or time.time()-view.stat().st_mtime>180:
         raise ValueError('offline')

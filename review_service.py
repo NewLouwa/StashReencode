@@ -36,7 +36,10 @@ def signature(path):
     return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns]
 
 
-def link_copy(src, dst):
+def link_copy(src, dst, report=None):
+    size = src.stat().st_size
+    if report:
+        report(0, size)
     require(not os.path.lexists(dst), 'collision')
     try:
         os.link(src, dst)
@@ -47,7 +50,16 @@ def link_copy(src, dst):
         with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
             stage = Path(tmp.name)
         try:
-            shutil.copy2(src, stage)
+            last = time.monotonic()
+            with src.open('rb') as reader, stage.open('wb') as writer:
+                while chunk := reader.read(4 << 20):
+                    writer.write(chunk)
+                    if report and time.monotonic() - last >= .5:
+                        report(writer.tell(), size)
+                        last = time.monotonic()
+                writer.flush()
+                os.fsync(writer.fileno())
+            shutil.copystat(src, stage)
             require(stage.stat().st_size == src.stat().st_size)
             os.link(stage, dst)
         finally:
@@ -80,10 +92,46 @@ class Review:
         self.data = json.loads(self.db.read_bytes()) if self.db.exists() else dict(settings=DEFAULT.copy(),items={})
         self.items = self.data['items']
         self.settings = self.data['settings']
+        self.live = None
+        if 'history' not in self.data:
+            self.data['history'] = []
+            for row in self.items.values():
+                if row['state'] in ('trash','expired') or row.get('restored'):
+                    state = row['state'] if row['state'] in ('trash','expired') else 'restored'
+                    self.event(row, state, legacy=True)
+            save(self.db,self.data)
         self.key = ''
         if cfg.get('config'):
             import yaml
             self.key = yaml.safe_load(Path(cfg['config']).read_text())['api_key']
+
+    def event(self,row,state,legacy=False):
+        history=self.data['history']
+        if not legacy and state!='trash':
+            for entry in reversed(history):
+                if entry['id']==row['id'] and entry['state']=='trash':
+                    entry.update(state=state,closed=int(time.time()))
+                    return
+            return
+        history.append(dict(id=row['id'],scene=row['scene'],title=row.get('title',''),
+                            old=row['original'][2],size=row['encoded'][2],ssim=row['ssim'],
+                            expires=row.get('expires'),state=state,
+                            at=None if legacy else int(time.time())))
+
+    def stage(self,phase,done=None,total=None,job=None):
+        if not self.live:
+            return
+        now=time.time()
+        if phase!=self.live.get('phase'):
+            self.live.update(phase=phase,stepStart=now)
+        elapsed=max(.001,now-self.live['stepStart'])
+        rate=done/elapsed if done and elapsed>=1 else None
+        self.live.update(at=now,done=done,total=total,job=job,rate=rate,
+                         eta=round((total-done)/rate) if rate else None)
+        save(self.bus/'progress.json',self.live)
+
+    def transfer(self,phase,src,dst):
+        link_copy(src,dst,lambda done,total:self.stage(phase,done,total))
 
     def gql(self, query, **variables):
         headers = {'Content-Type':'application/json'}
@@ -176,15 +224,18 @@ class Review:
     def attach(self,sid,path):
         name=str(self.stash/path.relative_to(self.media))
         newest=self.gql('{findScenes(filter:{per_page:1,sort:"id",direction:DESC}){scenes{id}}}')['scenes'][0]['id']
+        self.stage('scan')
         job=self.gql('mutation($p:String!){metadataScan(input:{paths:[$p],scanGenerateCovers:false,scanGeneratePreviews:false,scanGenerateSprites:false})}',p=name)
         for _ in range(300):
             time.sleep(1)
+            self.stage('scan',job=job)
             state=self.gql('query($id:ID!){findJob(input:{id:$id}){status}}',id=job)
             if state and state['status']=='FINISHED':
                 break
             require(not state or state['status'] not in ['FAILED','CANCELLED'],'scan')
         else:
             raise ValueError('scan')
+        self.stage('attach')
         entry=self.file(path)
         require(entry is not None,'scan')
         fid=entry['id']
@@ -195,9 +246,20 @@ class Review:
             require(len(tmp['files'])==1 and tmp['files'][0]['id']==fid and not any(tmp[k] for k in ('tags','performers','scene_markers')),'collision')
             require(self.gql('mutation($id:ID!){sceneDestroy(input:{id:$id,delete_file:false,delete_generated:false,destroy_file_entry:false})}',id=owner['id']),'stash')
         require(self.gql('mutation($id:ID!,$f:ID!){sceneAssignFile(input:{scene_id:$id,file_id:$f})}',id=sid,f=fid),'stash')
+        self.stage('primary')
         self.gql('mutation($id:ID!,$f:ID!){sceneUpdate(input:{id:$id,primary_file_id:$f}){id}}',id=sid,f=fid)
         return fid
     def switch(self,row,restore=False):
+        self.live=dict(scene=row['scene'],id=row['id'],start=time.time(),restore=restore)
+        try:
+            self.stage('check')
+            self._switch(row,restore)
+        finally:
+            self.live=None
+            self.publish()
+            (self.bus/'progress.json').unlink(missing_ok=True)
+
+    def _switch(self,row,restore):
         sid=row['scene']
         src=Path(row['source'])
         copy=Path(row['copy'])
@@ -220,20 +282,22 @@ class Review:
         row['state']='recover'
         save(self.db,self.data)
         if not restore:
-            link_copy(src,binfile)
+            self.transfer('backup',src,binfile)
             row['binSig']=signature(binfile)
-        link_copy(incoming,new)
+        self.transfer('install',incoming,new)
         newsig=signature(new)
         save(self.db,self.data)
         newId=self.attach(sid,new)
+        self.stage('verify')
         after=self.scene(sid)
         require(after['files'][0]['id']==newId and len(after['files'])==2)
         require(all(before[k]==after[k] for k in ('title','tags','performers','scene_markers')))
         require(signature(new)==newsig and signature(old)==oldsig)
         if restore:
             require(not copy.exists(),'collision')
-            link_copy(old,copy)
+            self.transfer('return',old,copy)
             row['encoded']=signature(copy)
+        self.stage('finish')
         require(self.gql('mutation($id:ID!){destroyFiles(ids:[$id])}',id=oldid),'stash')
         require([f['id'] for f in self.scene(sid)['files']]==[newId])
         require(signature(old)==oldsig and signature(new)==newsig)
@@ -248,6 +312,7 @@ class Review:
             copy.unlink()
             row.update(state='trash',activeId=newId,active=str(new),activeSig=newsig,
                        expires=int(time.time())+86400*self.settings['days'])
+        self.event(row,'restored' if restore else 'trash')
         save(self.db,self.data)
 
     def active(self,row):
@@ -294,6 +359,7 @@ class Review:
                     require(probe(Path(row['active']))[1]=='hevc','tracks')
                     p.unlink()
                     row.update(state='expired')
+                    self.event(row,'expired')
                     save(self.db,self.data)
                 cfg=self.settings
                 if (row['state']=='pending' and cfg['auto'] is True and row['encoded'][3]>cfg['since']
@@ -309,11 +375,12 @@ class Review:
         keys=['id','scene','title','ssim','gain','state','expires','error','restored']
         items=[dict({k:r[k] for k in keys if k in r},size=r['encoded'][2],old=r['original'][2])
                for r in self.items.values() if r['state'] in ('pending','trash','recover')]
-        save(self.bus/'view.json',dict(at=int(time.time()),items=items,settings=self.settings))
+        save(self.bus/'view.json',dict(at=int(time.time()),items=items,settings=self.settings,history=self.data['history']))
 
     def loop(self):
         with (self.state/'lock').open('w') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            (self.bus/'progress.json').unlink(missing_ok=True)
             next_scan=0
             while True:
                 if time.monotonic()>=next_scan:

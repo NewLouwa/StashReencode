@@ -105,16 +105,69 @@ else (() => {
           const data=await call('list');
           if(!stopped)setView(data);
         }catch(e){if(!stopped)setView(old=>old&&({...old,stale:true}))}
-        if(!stopped)timer=setTimeout(refresh,15000);
+        if(!stopped)timer=setTimeout(refresh,4000);
       }
       refresh();return ()=>{stopped=true;clearTimeout(timer)};
     },[]);
     R.useEffect(()=>()=>{if(clip)URL.revokeObjectURL(clip.url)},[clip]);
+    R.useEffect(()=>{
+      if(typeof document==='undefined'||(!pending&&!notice))return;
+      const panel=document.getElementById(notice?'re-success':'re-review');
+      if(panel&&panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:notice?'center':'start'});
+    },[pending,notice]);
     if(!view?.enabled)return null;
-    const cfg=view.settings, busy=!!pending||view.stale;
+    const live=view.progress, cfg=view.settings, busy=!!live||!!pending||view.stale;
     const fmt=n=>n.toLocaleString(lang,{maximumFractionDigits:2});
     const rows=view.items.filter(x=>x.state==='pending'), trash=view.items.filter(x=>x.state==='trash');
     const btn=(label,fn,style='secondary',disabled=false)=>h('button',{className:'btn btn-sm m-1 btn-'+style,disabled:busy||disabled,onClick:fn},label);
+    const history=view.history||[];
+    const events=[...history].reverse();
+    const total=state=>history.filter(x=>x.state===state).reduce((n,x)=>n+x.old-x.size,0);
+    const amount=n=>(Math.abs(n)>=1e9?fmt(n/1e9)+t(' GB',' Go'):bytes(n));
+    const date=n=>new Date(n*1000).toLocaleString(lang);
+    const clock=s=>s>=3600?Math.floor(s/3600)+' h '+Math.floor(s/60)%60+' min':
+      s>=60?Math.floor(s/60)+' min '+Math.floor(s%60)+' s':Math.max(0,Math.floor(s))+' s';
+    const stageNames={
+      check:t('Checking files and tracks','Vérification des fichiers et des pistes'),
+      backup:t('Moving original to trash','Mise en corbeille de l’original'),
+      install:live?.restore?t('Restoring original','Restauration de l’original'):t('Installing HEVC copy','Transfert de la copie HEVC'),
+      scan:t('Indexing in Stash','Réindexation dans Stash'),attach:t('Linking to the scene','Rattachement à la scène'),
+      primary:t('Switching primary file','Changement du fichier principal'),verify:t('Verifying scene metadata','Contrôle des métadonnées'),
+      return:t('Returning HEVC to review','Retour de la copie HEVC à valider'),finish:t('Final checks','Vérifications finales')
+    };
+    function tracking(){
+      if(!live)return null;
+      const percent=live.total?Math.min(99.9,Math.floor(1000*live.done/live.total)/10):null;
+      const stale=view.now-live.at>60;
+      return h('div',{className:'alert alert-info mt-3',id:'re-live',role:'status'},
+        h('div',{className:'d-flex justify-content-between flex-wrap'},
+          h('strong',null,'#'+live.scene+' · '+stageNames[live.phase]+(live.job?' · Stash #'+live.job:'')),
+          h('span',null,t('Elapsed ','Écoulé ')+clock(view.now-live.start))),
+        h('progress',{max:100,value:percent??undefined,style:{width:'100%',height:16},'aria-label':stageNames[live.phase]}),
+        stale?h('span',null,t('Waiting for fresh progress. Do not retry.','En attente de nouvelles mesures. Ne pas relancer.')):
+        percent!==null&&h('div',null,h('strong',null,fmt(percent)+' %'),' · '+amount(live.done)+' / '+amount(live.total),
+          live.rate?' · '+bytes(live.rate)+'/s':'',
+          live.eta!=null?t(' · Transfer remaining ≈ ',' · Transfert restant ≈ ')+clock(live.eta):''),
+        h('small',null,t('Progress for this step. You can reopen this page.','Progression de cette étape. Vous pouvez rouvrir cette page.')));
+    }
+    function ledger(){
+      if(!history.length)return null;
+      return h('div',{id:'re-history',className:'mt-3 border-top pt-3'},
+        h('h5',null,t('Replacement history','Historique des remplacements')+' · '+history.length),
+        h('div',{className:'row mx-0 mb-2'},[['trash',t('Savings pending purge','Gain en attente de purge')],['expired',t('Net gain after purge','Gain net après purge')]].map(([state,label])=>
+          h('div',{key:state,className:'col-12 col-md-6 px-0'},h('small',null,label),h('h4',null,amount(total(state)))))),
+        h('small',null,t('Original size minus HEVC size. Restored files are excluded from totals.',
+          'Taille originale moins taille HEVC. Les restaurations sont exclues des totaux.')),
+        events.map((x,i)=>h('div',{key:i,className:'border-top py-2'},
+          h('a',{href:'/scenes/'+x.scene,target:'_blank',rel:'noopener'},'#'+x.scene+' · '+x.title),
+          h('div',null,x.at?date(x.at):t('Earlier replacement','Remplacement antérieur'),' · ',
+            x.state==='trash'?t('Original in trash until ','Original en corbeille jusqu’au ')+date(x.expires):
+            (x.state==='expired'?t('Purged','Purgé'):t('Restored','Restauré'))+(x.closed?' · '+date(x.closed):'')),
+          h('div',null,amount(x.old)+' → '+amount(x.size)+' · ',
+            h('b',null,x.state==='restored'?t('Gain cancelled','Gain annulé'):amount(x.old-x.size)+' ('+fmt(100*(1-x.size/x.old))+' %)'),
+            ' · SSIM '+x.ssim,
+            x.state==='trash'&&btn(t('Restore original','Restaurer l’original'),()=>act('restore',x),'outline-primary')))));
+    }
     const msg={
       accept:t('Make HEVC the primary file and move the original to trash for '+cfg.days+' days?',
         'Utiliser la copie HEVC et placer l’original dans la corbeille pendant '+cfg.days+' jours ?'),
@@ -130,16 +183,19 @@ else (() => {
       try{
         const {request}=await call(op,{id:x.id,...options});
         if(!request)throw Error('offline');
-        for(let i=0;i<360;i++){
-          await new Promise(resolve=>setTimeout(resolve,1500));
+        for(let i=0;i<7200;i++){
+          await new Promise(resolve=>setTimeout(resolve,1000));
           const result=await call('result',{request});
-          if(result.wait)continue;
+          if(result.wait){
+            if(result.progress)setView(old=>({...old,progress:result.progress,now:result.now,stale:false}));
+            continue;
+          }
           if(result.error)throw Error(result.error);
           if(result.clip){
             const blob=new Blob([Uint8Array.from(atob(result.clip),c=>c.charCodeAt(0))],{type:'video/mp4'});
             setClip({id:x.id,url:URL.createObjectURL(blob)});
           }else{
-            setNotice(t('Saved','Enregistré')+(x.scene?' · #'+x.scene:''));
+            setNotice({op,x});
             setEdit(null);
           }
           return;
@@ -175,7 +231,7 @@ else (() => {
     const input=(key,label,min,max,step=1)=>h('label',{className:'mr-3'},label+' ',
       h('input',{id:'re-review-'+key,type:'number',min,max,step,value:edit[key],style:{width:'6em'},
         onChange:e=>setEdit({...edit,[key]:e.target.value})}));
-    return h('section',{className:'card p-3 mb-3',id:'re-review'},
+    return h('section',{className:'card p-3 mb-3',id:'re-review',style:{overflowWrap:'anywhere'}},
       h('div',{className:'d-flex flex-wrap justify-content-between align-items-center'},
         h('h4',null,t('To review','À valider')+' · '+rows.length),
         btn(t('Replacement settings','Réglages du remplacement'),()=>setEdit(edit?null:{...cfg}))),
@@ -194,11 +250,23 @@ else (() => {
           days:+edit.days,auto:edit.auto?'on':'off',gain:+edit.gain,target:+edit.target
         }),'primary',!Number.isInteger(+edit.days)||+edit.days<1||+edit.days>365||edit.gain===''||+edit.gain<0||+edit.gain>99||+edit.target<0.9||+edit.target>1)),
       view.stale&&h('p',{role:'alert'},t('Review service offline','Service de validation indisponible')),
-      pending&&h('p',{role:'status'},pending==='preview'?t('Preparing comparison…','Préparation de la comparaison…'):t('Processing…','Traitement en cours…')),
-      notice&&h('p',{role:'status'},notice),error&&h('p',{role:'alert'},error),
+      tracking(),
+      pending&&!live&&h('p',{role:'status'},pending==='preview'?t('Preparing comparison…','Préparation de la comparaison…'):t('Processing…','Traitement en cours…')),
+      notice&&h('div',{role:'status',id:'re-success',className:'alert alert-success mt-3'},
+        h('strong',null,(notice.x.scene?'#'+notice.x.scene+' · ':'')+({
+          accept:t('Replacement complete. HEVC is active.','Remplacement terminé. La copie HEVC est active.'),
+          restore:t('Original restored.','Original restauré.'),
+          reject:t('Copy deleted. Original kept.','Copie supprimée. Original conservé.'),
+          settings:t('Settings saved.','Réglages enregistrés.')
+        })[notice.op]),
+        notice.op==='accept'&&trash.some(x=>x.id===notice.x.id)&&h('div',null,
+          t('Savings after purge ','Gain après purge ')+amount(notice.x.old-notice.x.size)+' · ',
+          btn(t('Restore original','Restaurer l’original'),()=>act('restore',notice.x),'success')),
+        btn(t('Dismiss','Fermer'),()=>setNotice(''),'outline-secondary')),
+      error&&h('p',{role:'alert',className:'alert alert-danger'},error),
       view.items.filter(x=>x.state==='recover').map(x=>h('p',{key:x.id,role:'alert'},'#'+x.scene+t(' · Interrupted. Inspect files before recovery.',' · Opération interrompue. Vérifier les fichiers avant récupération.'))),
       rows.map(card),
-      h('details',null,h('summary',null,t('Trash','Corbeille')+' · '+trash.length),trash.map(card)));
+      h('details',null,h('summary',null,t('Trash','Corbeille')+' · '+trash.length),trash.map(card)),ledger());
   }
   function Page() {
     const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),

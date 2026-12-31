@@ -64,3 +64,32 @@ class ReviewTests(unittest.TestCase):
         self.r.process(dict(op='reject',id='test'))
         self.assertEqual(self.src.read_bytes(),b'original')
         self.assertFalse(self.dst.exists())
+
+    def test_history(self):
+        self.row.update(state='trash',expires=1234)
+        self.r.data.pop('history')
+        from review_service import save
+        save(self.r.db,self.r.data)
+        migrated=Review(self.r.cfg)
+        events=migrated.data['history']
+        self.assertEqual(len(events),1)
+        self.assertEqual(events[0]['old']-events[0]['size'],4)
+        self.assertIsNone(events[0]['at'])
+        migrated.event(self.row,'restored')
+        migrated.event(self.row,'trash')
+        migrated.event(self.row,'expired')
+        self.assertEqual([x['state'] for x in events],['restored','expired'])
+        save(migrated.db,migrated.data)
+        self.assertEqual(Review(self.r.cfg).data['history'],events)
+
+    def test_progress(self):
+        import json
+        self.r.live=dict(id='test')
+        self.r.stage('backup',0,100)
+        self.r.live['stepStart']-=4
+        self.r.stage('backup',50,100)
+        current=json.loads((self.r.bus/'progress.json').read_text())
+        self.assertEqual(current['eta'],4)
+        self.r.stage('scan',job='123')
+        self.assertIsNone(self.r.live['eta'])
+        self.assertEqual(self.r.live['job'],'123')

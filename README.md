@@ -1,4 +1,4 @@
-# Reencode 0.4.0
+# Reencode 0.5.0
 
 [Français](fr/README.md)
 
@@ -56,3 +56,9 @@ Automatic replacement is off by default and independent of automatic CRF. Saving
   "state": "/private/review-state"
 }
 ```
+
+## Replacement progress and history
+
+Update both the plugin and the separate review service to 0.5.0. While a replacement or restoration runs, the review card shows the current step, elapsed time and, during file copies, bytes, speed and estimated transfer time. Hard links can finish immediately. Indexing uses an indeterminate indicator and the Stash job ID. Reopen the page to see an ongoing operation. A success message provides immediate restore after replacement.
+
+History persists across restarts. Earlier records without a known replacement time are labeled as such. Savings pending purge are separate from net size reductions after purge. Restoring cancels that entry's savings. These figures compare file sizes and do not measure free space on a filesystem with snapshots or other hard links.

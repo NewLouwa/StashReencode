@@ -1,4 +1,4 @@
-# Reencode 0.4.0
+# Reencode 0.5.0
 
 [English](../README.md)
 
@@ -56,3 +56,9 @@ Le remplacement automatique est désactivé par défaut et indépendant du CRF a
   "state": "/private/review-state"
 }
 ```
+
+## Suivi et historique des remplacements
+
+Mettre à jour le plugin et le service de validation séparé en version 0.5.0. La carte affiche l’étape en cours, le temps écoulé et, pendant une copie, les octets écrits, le débit et le temps de transfert estimé. Un lien physique peut être créé instantanément. La réindexation affiche une barre indéterminée et le numéro de tâche Stash. Rouvrir la page permet de retrouver une opération en cours. Après un remplacement, la notification permet de restaurer immédiatement l’original.
+
+L’historique persiste après redémarrage. Les remplacements antérieurs sans date connue sont signalés. Les gains en attente de purge sont séparés des réductions nettes après purge. La restauration annule le gain de l’entrée. Ces chiffres comparent les tailles des fichiers. Les instantanés ou autres liens physiques peuvent modifier l’espace effectivement libéré.
