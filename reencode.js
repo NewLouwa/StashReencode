@@ -121,7 +121,8 @@ else (() => {
     const rows=view.items.filter(x=>x.state==='pending'), trash=view.items.filter(x=>x.state==='trash');
     const btn=(label,fn,style='secondary',disabled=false)=>h('button',{className:'btn btn-sm m-1 btn-'+style,disabled:busy||disabled,onClick:fn},label);
     const history=view.history||[];
-    const events=[...history].reverse();
+    const events=history.filter(x=>x.state!=='trash').reverse();
+    const volume=trash.reduce((sum,x)=>sum+x.old,0);
     const total=state=>history.filter(x=>x.state===state).reduce((n,x)=>n+x.old-x.size,0);
     const amount=n=>(Math.abs(n)>=1e9?fmt(n/1e9)+t(' GB',' Go'):bytes(n));
     const date=n=>new Date(n*1000).toLocaleString(lang);
@@ -153,22 +154,22 @@ else (() => {
     function ledger(){
       if(!history.length)return null;
       return h('div',{id:'re-history',className:'mt-3 border-top pt-3'},
-        h('h5',null,t('Replacement history','Historique des remplacements')+' · '+history.length),
         h('div',{className:'row mx-0 mb-2'},[['trash',t('Savings pending purge','Gain en attente de purge')],['expired',t('Net gain after purge','Gain net après purge')]].map(([state,label])=>
           h('div',{key:state,className:'col-12 col-md-6 px-0'},h('small',null,label),h('h4',null,amount(total(state)))))),
         h('small',null,t('Original size minus HEVC size. Restored files are excluded from totals.',
           'Taille originale moins taille HEVC. Les restaurations sont exclues des totaux.')),
-        events.map((x,i)=>h('div',{key:i,className:'border-top py-2'},
+        events.length>0&&h('details',null,h('summary',null,t('Purged or restored','Purgés ou restaurés')+' · '+events.length),events.map((x,i)=>h('div',{key:i,className:'border-top py-2'},
           h('a',{href:'/scenes/'+x.scene,target:'_blank',rel:'noopener'},'#'+x.scene+' · '+x.title),
           h('div',null,x.at?date(x.at):t('Earlier replacement','Remplacement antérieur'),' · ',
-            x.state==='trash'?t('Original in trash until ','Original en corbeille jusqu’au ')+date(x.expires):
             (x.state==='expired'?t('Purged','Purgé'):t('Restored','Restauré'))+(x.closed?' · '+date(x.closed):'')),
           h('div',null,amount(x.old)+' → '+amount(x.size)+' · ',
             h('b',null,x.state==='restored'?t('Gain cancelled','Gain annulé'):amount(x.old-x.size)+' ('+fmt(100*(1-x.size/x.old))+' %)'),
-            ' · SSIM '+x.ssim,
-            x.state==='trash'&&btn(t('Restore original','Restaurer l’original'),()=>act('restore',x),'outline-primary')))));
+            ' · SSIM '+x.ssim)))));
+
     }
     const msg={
+      empty:t('Permanently delete '+trash.length+' originals ('+amount(volume)+') now? HEVC copies stay active. This cannot be undone.',
+        'Supprimer définitivement les '+trash.length+' originaux ('+amount(volume)+') maintenant ? Les copies HEVC restent actives. Cette action est irréversible.'),
       accept:t('Make HEVC the primary file and move the original to trash for '+cfg.days+' days?',
         'Utiliser la copie HEVC et placer l’original dans la corbeille pendant '+cfg.days+' jours ?'),
       reject:t('Permanently delete only the encoded copy?','Supprimer définitivement la copie réencodée uniquement ?'),
@@ -195,14 +196,14 @@ else (() => {
             const blob=new Blob([Uint8Array.from(atob(result.clip),c=>c.charCodeAt(0))],{type:'video/mp4'});
             setClip({id:x.id,url:URL.createObjectURL(blob)});
           }else{
-            setNotice({op,x});
+            setNotice({op,x,result});
             setEdit(null);
           }
           return;
         }
         throw Error('timeout');
       }catch(e){
-        const errors={busy:t('Stash is busy. Try again when the queue is empty.','File Stash occupée. Réessayer quand elle sera vide.'),
+        const errors={state:t('List changed. Review it again.','Liste modifiée. Vérifie-la à nouveau.'),busy:t('Stash is busy. Try again when the queue is empty.','File Stash occupée. Réessayer quand elle sera vide.'),
           tracks:t('Duration or track mismatch.','Durée ou pistes différentes.'),
           changed:t('Files changed. Check the scene.','Fichiers modifiés. Vérifier la scène.'),
           collision:t('File conflict.','Conflit de fichiers.')};
@@ -222,7 +223,7 @@ else (() => {
       const isTrash=x.state==='trash';
       return h('article',{key:x.id,className:'border-top py-3'},
         h('a',{href:'/scenes/'+x.scene,target:'_blank',rel:'noopener'},'#'+x.scene+' · '+x.title),
-        h('div',null,bytes(x.old)+' → '+bytes(x.size)+' · '+fmt(x.gain)+' % · SSIM '+x.ssim),
+        h('div',null,amount(x.old)+' → '+amount(x.size)+' · '+amount(x.old-x.size)+' · '+fmt(x.gain)+' % · SSIM '+x.ssim),
         x.error&&h('div',{className:'text-warning'},t('Check required','Vérification requise')+' · '+x.error),
         isTrash?h('div',null,t('Original scheduled for deletion on ','Suppression de l’original prévue le ')+
           new Date(x.expires*1000).toLocaleString(lang),btn(t('Restore','Restaurer'),()=>act('restore',x),'primary')):
@@ -261,11 +262,13 @@ else (() => {
       view.stale&&h('p',{role:'alert'},t('Review service offline','Service de validation indisponible')),
       tracking(),
       pending&&!live&&h('p',{role:'status'},pending==='preview'?t('Preparing comparison…','Préparation de la comparaison…'):t('Processing…','Traitement en cours…')),
-      notice&&h('div',{role:'status',id:'re-success',className:'alert alert-success mt-3'},
+      notice&&h('div',{role:'status',id:'re-success',className:notice.result.kept?.length?'alert alert-warning mt-3':'alert alert-success mt-3'},
         h('strong',null,(notice.x.scene?'#'+notice.x.scene+' · ':'')+({
           accept:t('Replacement complete. HEVC is active.','Remplacement terminé. La copie HEVC est active.'),
           restore:t('Original restored.','Original restauré.'),
           reject:t('Copy deleted. Original kept.','Copie supprimée. Original conservé.'),
+          empty:t('Originals deleted','Originaux supprimés')+' · '+notice.result.purged+
+            (notice.result.kept?.length?t(' · Kept for verification #',' · Conservés pour vérification #')+notice.result.kept.join(', #'):''),
           settings:t('Settings saved.','Réglages enregistrés.')
         })[notice.op]),
         notice.op==='accept'&&trash.some(x=>x.id===notice.x.id)&&h('div',null,
@@ -275,7 +278,10 @@ else (() => {
       error&&h('p',{role:'alert',className:'alert alert-danger'},error),
       view.items.filter(x=>x.state==='recover').map(x=>h('p',{key:x.id,role:'alert'},'#'+x.scene+t(' · Interrupted. Inspect files before recovery.',' · Opération interrompue. Vérifier les fichiers avant récupération.'))),
       rows.map(card),
-      h('details',null,h('summary',null,t('Trash','Corbeille')+' · '+trash.length),trash.map(card)),ledger());
+      h('details',null,h('summary',null,t('Trash','Corbeille')+' · '+trash.length+' · '+amount(volume)),
+        trash.length>0&&view.trashToken&&btn(t('Empty trash','Vider la corbeille'),
+          ()=>act('empty',{},{snapshot:view.trashToken,confirm:'EMPTY'}),'outline-danger'),
+        trash.map(card)),ledger());
   }
   function Page() {
     const [lang,L]=state(localStorage.reLang||'en'), [rows,A]=state([]), [ids,S]=state([]),
@@ -378,7 +384,9 @@ else (() => {
         report?.strategy&&h('small',null,report.strategy==='auto'?'Auto · SSIM ≥ '+report.target:'CRF '+report.crf,
           report.mode==='full'&&report.minimum!=null?t(' · Minimum savings ',' · Économie minimale ')+report.minimum+'%':''),
         report?.results?.map((x,i)=>h('details',{key:i},
-          h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='space'?t('Insufficient free space','Espace libre insuffisant'):x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
+          h('summary',null,x.error?'#'+x.scene+' · '+(x.error==='space'?t('Insufficient temporary space','Espace temporaire insuffisant')+
+            (x.free!=null?' · '+bytes(x.free)+t(' free · 2 GiB reserve',' libres · réserve de 2 Gio'):''):
+            x.error==='missing'?t('Source missing from Stash path','Source absente du chemin indiqué par Stash'):x.error==='source'?t('Source changed. Analyze again.','Source modifiée. Relancer l’analyse.'):t('Failed','Échec')+' '+x.error):
             x.skipped?'#'+x.scene+t(' · Not kept · ',' · Non conservé · ')+
               (x.skipped==='saving'?t('Savings below minimum','Gain sous le seuil'):
                 x.skipped==='sample'?t('No qualifying sample','Aucun extrait conforme'):t('Full SSIM below target','SSIM final insuffisant'))+

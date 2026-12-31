@@ -29,9 +29,32 @@ def lookup(sc, scene):
         return json.load(r)["data"]["findScene"]["files"][0]
 
 
+def check_space(folder):
+    if shutil.disk_usage(folder).free <= 2 * 1024**3:
+        raise ValueError("space")
+
+
 def ff(*args):
-    return subprocess.run([FF, "-nostdin", "-n", "-hide_banner", "-nostats", "-xerror",
-                           *map(str, args)], check=True, capture_output=True)
+    cmd = [FF, "-nostdin", "-n", "-hide_banner", "-nostats", "-xerror", *map(str, args)]
+    if not isinstance(args[-1], Path) or args[-1].name != "candidate.mkv":
+        return subprocess.run(cmd, check=True, capture_output=True)
+    folder = args[-1].parent
+    check_space(folder)
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
+        try:
+            while True:
+                try:
+                    _, log = proc.communicate(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    check_space(folder)
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+        check_space(folder)
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, stderr=log)
 
 
 def frame(path, pos):
@@ -61,14 +84,16 @@ def encode(folder, item, sample, crf, sc, minimum=None, target=None):
     if not all(re.fullmatch("[0-9]+", str(v)) for v in item):
         raise ValueError("selection")
     f = lookup(sc, scene)
-    src = Path(f["path"]).resolve(strict=True)
+    try:
+        src = Path(f["path"]).resolve(strict=True)
+    except FileNotFoundError:
+        return dict(scene=scene, error="missing")
     stat = src.stat()
     duration = float(f["duration"])
     if (not src.is_file() or ROOT.resolve() in src.parents or duration <= 0
             or str(f["id"]) != str(fid) or int(size) != int(f["size"]) or stat.st_size != int(size)):
         raise ValueError("source")
-    if not sample and shutil.disk_usage(folder).free < stat.st_size + 2 * 1024**3:
-        raise ValueError("space")
+    check_space(folder)
     trials = []
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         tmp = Path(scratch) / "candidate.mkv"
@@ -130,10 +155,10 @@ def review(args):
         if not reply.is_file() or reply.is_symlink():
             return dict(wait=True, **review({'op':'progress'}))
         return json.loads(reply.read_bytes())
-    if op not in ('accept','reject','restore','settings','preview') or time.time()-view.stat().st_mtime>180:
+    if op not in ('accept','reject','restore','settings','preview','empty') or time.time()-view.stat().st_mtime>180:
         raise ValueError('offline')
     request = secrets.token_hex(16)
-    payload = {k:args[k] for k in ('op','id','offset','days','target','gain','auto') if k in args}
+    payload = {k:args[k] for k in ('op','id','offset','days','target','gain','auto','snapshot','confirm') if k in args}
     if len(json.dumps(payload))>2048:
         raise ValueError('options')
     with tempfile.NamedTemporaryFile('w',dir=bus,delete=False) as tmp:
@@ -187,7 +212,10 @@ def run(args, sc):
         try:
             results.append(encode(folder, item, mode == "sample", crf, sc, minimum, target))
         except Exception as exc:
-            results.append(dict(scene=item[0], error="space" if str(exc) == "space" else "source" if str(exc) in ("source", "changed") else type(exc).__name__))
+            if str(exc) == "space":
+                results.append(dict(scene=item[0], error="space", free=shutil.disk_usage(folder).free))
+            else:
+                results.append(dict(scene=item[0], error="source" if str(exc) in ("source", "changed") else type(exc).__name__))
     return {"failed": sum("error" in x for x in results)}
 
 

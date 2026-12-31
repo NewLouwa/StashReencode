@@ -32,6 +32,15 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         except FileExistsError:
             pass
         assert original == digest()
+    from unittest.mock import patch, Mock
+    with patch.object(w.shutil, 'disk_usage', return_value=Mock(free=2**31+n-1)):
+        assert w.encode(w.ROOT, ['2','1',n], False, 23, {})['size'] < n
+    with patch.object(w.shutil, 'disk_usage', side_effect=[Mock(free=2**32),Mock(free=2**32),Mock(free=2**31),Mock(free=2**31)]):
+        task=dict(args,token='f'*32,selection=w.json.dumps([['2','1',n]]))
+        assert w.run(task,{})['failed']==1
+        assert w.run(dict(action='status',token=task['token']),{})['results'][0]['error']=='space'
+        assert not list((w.ROOT/task['token']).glob('*.mkv'))
+    assert digest()==original
     # Exercise exact byte boundaries without depending on codec build.
     fixed = src.parent / "fixed"
     fixed.write_bytes(bytes(1000))

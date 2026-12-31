@@ -1,4 +1,4 @@
-# Reencode 0.5.0
+# Reencode 0.6.0
 
 [Français](fr/README.md)
 
@@ -6,7 +6,7 @@
 
 Install Reencode from the [NewLouwa catalog](https://newlouwa.github.io/Stash-Plugins/index.yml) under Settings → Plugins or follow the manual instructions below. Use only on a trusted instance. Open the Reencode tile or visit `/reencode`. With Custom Links, look under Plugins or the group assigned by your administrator. Personal layouts take priority.
 
-As an alternative to `/reencode-output`, pre-create `/localtmp/reencode-output` on a persistent volume outside scan roots. The first path takes priority. Allow the source file size plus 2 GiB free per full encode. This preflight estimate cannot guarantee space for unusually large outputs. Keep this folder private and manage retention yourself. Replacement requires the optional review service.
+As an alternative to `/reencode-output`, pre-create `/localtmp/reencode-output` on a persistent volume outside scan roots. The first path takes priority. During encoding Reencode checks free space every second. At 2 GiB or less it stops the attempt and discards the temporary output. Keep this folder private and manage retention yourself. Replacement requires the optional review service.
 
 Stash plugin for Linux. On the server, provide python3 (3.10+) and ffmpeg 8 with libx265, mjpeg and ssim on PATH. Mount a dedicated, private writable directory at /reencode-output outside all library paths. Keep media read-only. Copy reencode.yml, reencode.js and worker.py together into plugins/reencode and reload plugins. The worker uses the Stash session on loopback. No API key required.
 
@@ -59,6 +59,8 @@ Automatic replacement is off by default and independent of automatic CRF. Saving
 
 ## Replacement progress and history
 
-Update both the plugin and the separate review service to 0.5.0. While a replacement or restoration runs, the review card shows the current step, elapsed time and, during file copies, bytes, speed and estimated transfer time. Hard links can finish immediately. Indexing uses an indeterminate indicator and the Stash job ID. Reopen the page to see an ongoing operation. A success message provides immediate restore after replacement.
+Update both the plugin and the separate review service to 0.6.0. While a replacement or restoration runs, the review card shows the current step, elapsed time and, during file copies, bytes, speed and estimated transfer time. Hard links can finish immediately. Indexing uses an indeterminate indicator and the Stash job ID. Reopen the page to see an ongoing operation. A success message provides immediate restore after replacement.
 
 History persists across restarts. Earlier records without a known replacement time are labeled as such. Savings pending purge are separate from net size reductions after purge. Restoring cancels that entry's savings. These figures compare file sizes and do not measure free space on a filesystem with snapshots or other hard links.
+
+**Empty trash** permanently deletes originals in the confirmed list before expiry. Each active HEVC copy and its original are checked. Unverified entries stay in trash. Only purged and restored entries appear in the archive.

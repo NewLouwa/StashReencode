@@ -1,4 +1,4 @@
-# Reencode 0.5.0
+# Reencode 0.6.0
 
 [English](../README.md)
 
@@ -6,7 +6,7 @@
 
 Installer Reencode depuis le [catalogue NewLouwa](https://newlouwa.github.io/Stash-Plugins/index.yml) dans Paramètres → Plugins ou suivre les instructions manuelles ci-dessous. Réserver aux instances de confiance. Ouvrir la tuile Reencode ou la page `/reencode`. Avec Custom Links, consulter Extensions ou le groupe défini par l’administrateur. Les préférences personnelles restent prioritaires.
 
-En alternative à `/reencode-output`, créer `/localtmp/reencode-output` sur un volume persistant hors des dossiers analysés. Le premier chemin est prioritaire. Prévoir la taille du fichier source plus 2 Gio libres par encodage intégral. Ce contrôle préalable ne garantit pas la place nécessaire pour une sortie particulièrement volumineuse. Garder le dossier privé et gérer sa rétention. Le remplacement nécessite le service de validation facultatif.
+En alternative à `/reencode-output`, créer `/localtmp/reencode-output` sur un volume persistant hors des dossiers analysés. Le premier chemin est prioritaire. Pendant l’encodage, Reencode vérifie l’espace libre chaque seconde. À 2 Gio ou moins, il arrête la tentative et écarte la sortie temporaire. Garder le dossier privé et gérer sa rétention. Le remplacement nécessite le service de validation facultatif.
 
 Plugin Stash pour Linux. Sur le serveur, prévoir python3 (3.10+) et ffmpeg 8 avec libx265, mjpeg et ssim dans le PATH. Monter un dossier privé accessible en écriture sous /reencode-output hors des bibliothèques. Monter les médias en lecture seule. Copier reencode.yml, reencode.js et worker.py ensemble dans plugins/reencode et recharger les plugins. Le moteur utilise la session locale de Stash sans clé API à saisir.
 
@@ -59,6 +59,8 @@ Le remplacement automatique est désactivé par défaut et indépendant du CRF a
 
 ## Suivi et historique des remplacements
 
-Mettre à jour le plugin et le service de validation séparé en version 0.5.0. La carte affiche l’étape en cours, le temps écoulé et, pendant une copie, les octets écrits, le débit et le temps de transfert estimé. Un lien physique peut être créé instantanément. La réindexation affiche une barre indéterminée et le numéro de tâche Stash. Rouvrir la page permet de retrouver une opération en cours. Après un remplacement, la notification permet de restaurer immédiatement l’original.
+Mettre à jour le plugin et le service de validation séparé en version 0.6.0. La carte affiche l’étape en cours, le temps écoulé et, pendant une copie, les octets écrits, le débit et le temps de transfert estimé. Un lien physique peut être créé instantanément. La réindexation affiche une barre indéterminée et le numéro de tâche Stash. Rouvrir la page permet de retrouver une opération en cours. Après un remplacement, la notification permet de restaurer immédiatement l’original.
 
 L’historique persiste après redémarrage. Les remplacements antérieurs sans date connue sont signalés. Les gains en attente de purge sont séparés des réductions nettes après purge. La restauration annule le gain de l’entrée. Ces chiffres comparent les tailles des fichiers. Les instantanés ou autres liens physiques peuvent modifier l’espace effectivement libéré.
+
+**Vider la corbeille** supprime définitivement les originaux de la liste confirmée avant leur échéance. Chaque copie HEVC active et son original sont vérifiés. Les entrées non vérifiées restent restaurables tant que les fichiers sont intacts. Seuls les remplacements terminés par une purge ou une restauration apparaissent dans les archives.

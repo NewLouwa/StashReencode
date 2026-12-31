@@ -380,8 +380,45 @@ class Review:
         f,=self.scene(row['scene'])['files']
         return f['id']==row['activeId'] and str(self.path(f))==row['active'] and signature(self.path(f))==row['activeSig']
 
+    def trash_token(self):
+        rows=sorted((r['id'],r['expires'],r['binSig'],r['activeSig'])
+                    for r in self.items.values() if r['state']=='trash')
+        return hashlib.sha256(json.dumps(rows).encode()).hexdigest() if rows else None
+
+    def purge(self,row,manual=False):
+        p=self.trash/(row['id']+Path(row['source']).suffix)
+        require(p.parent==self.trash and not p.is_symlink() and row['state']=='trash')
+        require(self.active(row) and signature(p)==row['binSig'])
+        if manual:
+            compare_media(p,Path(row['active']))
+            require(self.active(row))
+        else:
+            require(probe(Path(row['active']))[1]=='hevc','tracks')
+        require(not os.path.lexists(row['source']) and signature(p)==row['binSig'])
+        p.unlink()
+        row.update(state='expired')
+        self.event(row,'expired')
+        save(self.db,self.data)
+
     def process(self,req):
         action=req['op']
+        if action=='empty':
+            require(req.get('confirm')=='EMPTY' and req.get('snapshot')
+                    and req['snapshot']==self.trash_token(),'state')
+            require(not self.gql('{jobQueue{id}}'),'busy')
+            purged=0
+            kept=[]
+            for row in self.items.values():
+                if row['state']!='trash':
+                    continue
+                try:
+                    self.purge(row,manual=True)
+                    purged+=1
+                except Exception:
+                    if row['state']!='trash':
+                        raise
+                    kept.append(row['scene'])
+            return dict(purged=purged,kept=kept)
         if action=='settings':
             days=int(req['days'])
             target=float(req['target'])
@@ -415,13 +452,7 @@ class Review:
         for row in list(self.items.values()):
             try:
                 if row['state']=='trash' and time.time()>=row['expires']:
-                    p=self.trash/(row['id']+Path(row['source']).suffix)
-                    require(self.active(row) and signature(p)==row['binSig'] and not Path(row['source']).exists())
-                    require(probe(Path(row['active']))[1]=='hevc','tracks')
-                    p.unlink()
-                    row.update(state='expired')
-                    self.event(row,'expired')
-                    save(self.db,self.data)
+                    self.purge(row)
                 cfg=self.settings
                 if (row['state']=='pending' and cfg['auto'] is True and row['encoded'][3]>cfg['since']
                         and row['token'] not in self.data.get('excluded',[]) and not row.get('restored') and not row.get('error')
@@ -436,7 +467,7 @@ class Review:
         keys=['id','scene','title','ssim','gain','state','expires','error','restored']
         items=[dict({k:r[k] for k in keys if k in r},size=r['encoded'][2],old=r['original'][2])
                for r in self.items.values() if r['state'] in ('pending','trash','recover')]
-        save(self.bus/'view.json',dict(at=int(time.time()),items=items,settings=self.settings,history=self.data['history']))
+        save(self.bus/'view.json',dict(at=int(time.time()),items=items,trashToken=self.trash_token(),settings=self.settings,history=self.data['history']))
 
     def loop(self):
         with (self.state/'lock').open('w') as lock:

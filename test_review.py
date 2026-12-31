@@ -49,6 +49,32 @@ class ReviewTests(unittest.TestCase):
             self.r.process(dict(op='reject',id='test'))
         self.assertTrue(self.dst.exists())
 
+    def test_manual_empty(self):
+        saved=self.r.trash/'test.mp4'
+        self.src.rename(saved)
+        self.row.update(state='trash',active=str(self.dst),expires=time.time()+3600,
+                        binSig=signature(saved),activeSig=signature(self.dst))
+        self.r.event(self.row,'trash')
+        self.r.gql=lambda q: None
+        req=dict(op='empty',snapshot=self.r.trash_token())
+        with self.assertRaises(ValueError):
+            self.r.process(req)
+        req['confirm']='EMPTY'
+        self.row['expires']+=1
+        with self.assertRaises(ValueError):
+            self.r.process(req)
+        req['snapshot']=self.r.trash_token()
+        with patch.object(self.r,'active',return_value=False):
+            self.assertEqual(self.r.process(req),dict(purged=0,kept=['1']))
+        self.assertTrue(saved.exists())
+        with patch.object(self.r,'active',return_value=True),patch('review_service.compare_media'):
+            self.assertEqual(self.r.process(req),dict(purged=1,kept=[]))
+        self.assertFalse(saved.exists())
+        self.assertTrue(self.dst.exists())
+        self.assertEqual(self.r.data['history'][0]['state'],'expired')
+        with self.assertRaises(ValueError):
+            self.r.process(req)
+
     def test_purge_needs_active_replacement(self):
         saved=self.r.trash/'test.mp4'
         self.src.rename(saved)
