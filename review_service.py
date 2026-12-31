@@ -1,5 +1,6 @@
 """Private host-side review service. Run one instance, outside Stash."""
 import base64
+import hashlib
 import errno
 import fcntl
 import json
@@ -66,15 +67,68 @@ def link_copy(src, dst, report=None):
             stage.unlink(missing_ok=True)
 
 
+class MediaMismatch(ValueError):
+    def __init__(self, reason, **info):
+        super().__init__('tracks')
+        self.detail = dict(reason=reason, **info)
+
+
+def copy_digest(path):
+    digest=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        while chunk:=f.read(4 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cover_digest(path,stream):
+    # Matroska may store a JPEG cover without the MP4 attached_pic flag.
+    raw=subprocess.check_output(['ffprobe','-v','error','-select_streams',str(stream['index']),
+        '-show_packets','-show_data_hash','sha256','-show_entries','packet=data_hash',
+        '-of','csv=p=0',str(path)], timeout=180, stderr=subprocess.DEVNULL)
+    if not re.fullmatch(rb'SHA256:[a-f0-9]{64}',raw.strip()):
+        raise MediaMismatch('videoCount',count=2,codecs=['video','mjpeg'])
+    return raw.strip()
+
+
+def compare_media(src, dst):
+    probes=[]
+    for role, path in [('source',src),('copy',dst)]:
+        try:
+            probes.append(probe(path))
+        except MediaMismatch as exc:
+            exc.detail['role']=role
+            raise
+    a,b=probes
+    if b[1]!='hevc':
+        raise MediaMismatch('codec', codec=b[1])
+    if a[2][:2]!=b[2][:2]:
+        raise MediaMismatch('dimensions', original=a[2][:2], encoded=b[2][:2])
+    if a[2][2]!=b[2][2]:
+        raise MediaMismatch('streams', original=a[2][2], encoded=b[2][2])
+    if a[3]!=b[3]:
+        raise MediaMismatch('cover')
+    if not abs(a[0]-b[0])<0.5:
+        raise MediaMismatch('duration', original=a[0], encoded=b[0])
+
+
 def probe(path):
     raw = subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format',
                                    '-of','json',str(path)], timeout=90, stderr=subprocess.DEVNULL)
     obj = json.loads(raw)
     videos = [x for x in obj['streams'] if x['codec_type']=='video' and not x['disposition']['attached_pic']]
-    require(len(videos)==1, 'tracks')
+    covers=[]
+    if any(v.get('codec_name')!='mjpeg' for v in videos):
+        for stream in obj['streams']:
+            if stream.get('codec_name')=='mjpeg' and stream.get('codec_type')=='video':
+                covers.append(cover_digest(path,stream))
+                if stream in videos:
+                    videos.remove(stream)
+    if len(videos)!=1:
+        raise MediaMismatch('videoCount',count=len(videos),codecs=[v.get('codec_name','?') for v in videos])
     v = videos[0]
     other = sorted((x['codec_type'],x.get('codec_name')) for x in obj['streams'] if x is not v)
-    return float(obj['format']['duration']), v['codec_name'], (v['width'],v['height'],other)
+    return float(obj['format']['duration']), v['codec_name'], (v['width'],v['height'],other), sorted(covers)
 
 
 class Review:
@@ -166,7 +220,8 @@ class Review:
         require(orig[2]==int(f['size']) and copy[2]==int(x['size']) and orig[3]<=copy[3])
         require(orig[:2]!=copy[:2] and copy[2]>0)
         return dict(id=key,scene=sid,fid=fid,title=scene['title'] or src.name,source=str(src),
-                    copy=str(dst),original=orig,encoded=copy,ssim=float(x['ssim']),
+                    copy=str(dst),original=orig,encoded=copy,
+                    localDigest=copy_digest(dst) if dst.parent.parent==Path(self.cfg['local']) else None,ssim=float(x['ssim']),
                     gain=100*(1-copy[2]/orig[2]),state='pending',token=token)
 
     def discover(self):
@@ -200,7 +255,14 @@ class Review:
         src=self.path(f)
         dst=Path(row['copy'])
         require(f['id']==row['fid'] and str(src)==row['source'] and signature(src)==row['original'])
-        require(signature(dst)==row['encoded'])
+        observed=signature(dst)
+        if observed!=row['encoded']:
+            # Device numbers can change across boots. Never trust inode and timestamps alone.
+            require(observed[1:]==row['encoded'][1:] and row.get('localDigest')
+                    and dst.parent.parent==Path(self.cfg['local'])
+                    and copy_digest(dst)==row['localDigest'] and signature(dst)==observed)
+            row['encoded']=observed
+            save(self.db,self.data)
         return src,dst
 
     def preview(self,row,offset):
@@ -271,8 +333,7 @@ class Review:
             old,new,incoming,oldid=newpath,src,binfile,row['activeId']
         else:
             self.original(row)
-            a,b=probe(src),probe(copy)
-            require(abs(a[0]-b[0])<0.5 and a[2]==b[2] and b[1]=='hevc','tracks')
+            compare_media(src,copy)
             require(not os.path.lexists(binfile),'collision')
             old,new,incoming,oldid=src,newpath,copy,row['fid']
         require(not os.path.lexists(new) and self.file(new) is None,'collision')
@@ -399,7 +460,9 @@ class Review:
                         result=self.process(json.loads(processing.read_bytes()))
                     except Exception as e:
                         result=dict(error=str(e) if str(e) in ('changed','busy','collision','tracks','state','settings','scan','stash') else 'blocked')
-                        print('Review stopped',type(e).__name__,result['error'],flush=True)
+                        if isinstance(e, MediaMismatch):
+                            result['detail']=e.detail
+                        print('Review stopped',type(e).__name__,result,flush=True)
                     self.publish()
                     save(path.with_suffix('.reply'),result)
                     processing.unlink()

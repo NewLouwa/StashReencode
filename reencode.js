@@ -190,7 +190,7 @@ else (() => {
             if(result.progress)setView(old=>({...old,progress:result.progress,now:result.now,stale:false}));
             continue;
           }
-          if(result.error)throw Error(result.error);
+          if(result.error)throw Object.assign(Error(result.error),{detail:result.detail});
           if(result.clip){
             const blob=new Blob([Uint8Array.from(atob(result.clip),c=>c.charCodeAt(0))],{type:'video/mp4'});
             setClip({id:x.id,url:URL.createObjectURL(blob)});
@@ -206,7 +206,16 @@ else (() => {
           tracks:t('Duration or track mismatch.','Durée ou pistes différentes.'),
           changed:t('Files changed. Check the scene.','Fichiers modifiés. Vérifier la scène.'),
           collision:t('File conflict.','Conflit de fichiers.')};
-        setError(errors[e.message]||t('Check the operation before retrying. ','Vérifier l’opération avant de réessayer. ')+e.message);
+        const d=e.detail, side=d?.role==='source'?'Original':t('Copy','Copie');
+        const tracks=a=>a.map(pair=>pair.join(' ')).join(', ')||'—';
+        let description=errors[e.message]||t('Check the operation before retrying. ','Vérifier l’opération avant de réessayer. ')+e.message;
+        if(d?.reason==='duration')description=t('Duration','Durée')+' '+d.original+' s → '+d.encoded+' s · Δ '+Math.abs(d.original-d.encoded).toFixed(3)+' s (≥ 0.500 s)';
+        if(d?.reason==='dimensions')description=t('Resolution','Résolution')+' '+d.original.join('×')+' → '+d.encoded.join('×');
+        if(d?.reason==='streams')description=t('Tracks','Pistes')+' · '+tracks(d.original)+' → '+tracks(d.encoded);
+        if(d?.reason==='videoCount')description=side+' · '+d.count+t(' video streams detected, expected one',' pistes vidéo détectées, une attendue')+' ('+d.codecs.join(', ')+')';
+        if(d?.reason==='cover')description=t('JPEG cover content differs.','Le contenu de la couverture JPEG diffère.');
+        if(d?.reason==='codec')description=t('Expected HEVC, detected ','HEVC attendu, codec détecté ')+d.codec;
+        setError((x.scene?'#'+x.scene+' · ':'')+description);
       }finally{setPending('');setView(await call('list').catch(()=>({...view,stale:true})))}
     }
     function card(x){

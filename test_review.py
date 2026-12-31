@@ -93,3 +93,19 @@ class ReviewTests(unittest.TestCase):
         self.r.stage('scan',job='123')
         self.assertIsNone(self.r.live['eta'])
         self.assertEqual(self.r.live['job'],'123')
+
+    def test_device_renumbering(self):
+        import hashlib
+        r=self.row
+        r['encoded'][0]+=10
+        with self.assertRaises(ValueError):
+            self.r.original(r)
+        r['localDigest']=hashlib.sha256(b'wrong').hexdigest()
+        with self.assertRaises(ValueError):
+            self.r.original(r)
+        r['localDigest']=hashlib.sha256(b'copy').hexdigest()
+        self.r.original(r)
+        self.assertEqual(r['encoded'],signature(self.dst))
+        r['encoded'][1]+=1
+        with self.assertRaises(ValueError):
+            self.r.original(r)
